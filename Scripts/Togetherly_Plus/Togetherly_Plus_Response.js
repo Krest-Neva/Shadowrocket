@@ -2,7 +2,6 @@
     if (typeof $response === 'undefined' || !$response || $response.body === null || $response.body === undefined) { $done({}); return; }
 
     var T0 = Date.now();
-    var VERSION = 'v2.1';
     var ARG = {}; try { if (typeof $argument !== 'undefined' && $argument) ARG = JSON.parse($argument); } catch (e) {}
     var META = ['debug','logMax','maxLogBytes','futureTs','coins','ownedThemes','ownedIcons','ownedToys','ownedWear','unlockPremium','unlockAds','unlockDaily','unlockRewards','unlockBoosts','unlockOwned','fields','identify','dryRun','onlyPaths','skipPaths','maxRecords','changesMode','onlySuccessStatus','onlyIfResponseStatus','createMissing','dumpFields','urlExclude','onlyForUrls','skipIfBodyContains','persistCoins','persistKey','persistVersion','onlyUserIds','skipUserIds','autoDetect','notifyOnFirst','notifyTitle','notifyBody','notifyOnlyChanges','notifyOnFail','forceTheme','blockRealtime','autoUnlockCatalogs','catalogPaths','catalogFields','catalogZeroPrice','minGrant','grantPaths','forceAllResponses','dumpNonUser'];
 
@@ -90,31 +89,26 @@
         }
     } catch (e) {}
 
-    if (CFG.blockRealtime && /\/api\/realtime\b/i.test($request.url)) {
-        if (CFG.debug) { console.log('+--- Togetherly (response '+VERSION+')\n| '+$request.method+' '+$request.url+'\n| realtime blocked\n+---'); }
+    if (CFG.blockRealtime && /\/realtime(\/|\?|$)/i.test($request.url)) {
+        if (CFG.debug) { console.log('+--- Togetherly (response)\n| '+$request.method+' '+$request.url+'\n| realtime blocked\n+---'); }
         try { $done({ body: '' }); return; } catch (e) { $done({}); return; }
     }
 
-    var FUTURE = CFG.futureTs, NOW = Date.now(), changes = [], recordsSeen = 0, recordsPatched = 0, catalogItems = 0, catalogMatched = false, grantsPatched = 0, lastPatchedRecord = null, rawCoinsBefore = null, logLines = [];
+    var FUTURE = CFG.futureTs, NOW = Date.now(), changes = [], recordsSeen = 0, recordsPatched = 0, catalogItems = 0, catalogMatched = false, grantsPatched = 0, lastPatchedRecord = null, rawCoinsBefore = null;
 
     function has(o,k){return Object.prototype.hasOwnProperty.call(o,k);}
     function pushChange(p,f,t){changes.push({path:p,from:f,to:t});}
     function shouldSkip(k){ if(CFG.onlyPaths&&CFG.onlyPaths.length&&CFG.onlyPaths.indexOf(k)===-1)return true; if(CFG.skipPaths&&CFG.skipPaths.indexOf(k)!==-1)return true; return false; }
     function userIdMatches(t){ if(!t||typeof t!=='object')return false; var uid=t.id; if(CFG.onlyUserIds&&CFG.onlyUserIds.length){ if(!uid||CFG.onlyUserIds.indexOf(uid)===-1)return false; } if(CFG.skipUserIds&&CFG.skipUserIds.length){ if(uid&&CFG.skipUserIds.indexOf(uid)!==-1)return false; } return true; }
 
-    // v2.1: URL-хинт — эндпоинты, гарантированно возвращающие user-данные
     function isUserUrl(url) {
         if (!url) return false;
-        return /\/api\/user\//i.test(url) || /\/api\/collections\/users\//i.test(url);
+        return /\/api\/user\b/i.test(url) || /\/api\/collections\/users\b/i.test(url);
     }
 
-    function looksLikeUserData(t, level) {
+    function looksLikeUserData(t) {
         if (!t || typeof t !== 'object' || Array.isArray(t)) return false;
-        // coins + любой пользовательский намёк
-        if (has(t, 'coins') && (
-            has(t, 'plus') || has(t, 'id') || has(t, 'collectionId') ||
-            has(t, 'collectionName') || has(t, 'email') || has(t, 'plus_platform')
-        )) return true;
+        if (has(t, 'coins') && (has(t, 'plus') || has(t, 'id') || has(t, 'collectionId') || has(t, 'collectionName') || has(t, 'email') || has(t, 'plus_platform'))) return true;
         var markers = ['coins','plus','plus_platform','plus_trial_until','theme_mode','ad_rewards_today','ad_views_today','owned_themes','last_daily_bonus_ms','streak_shield_until'];
         var count = 0;
         for (var i = 0; i < markers.length; i++) if (has(t, markers[i])) count++;
@@ -153,7 +147,7 @@
         if(m==='max'){if(!has(op,'value'))return;if(exists&&typeof oldV==='number'&&oldV<=op.value)return;setV(op.value);return;}
         if(m==='if-null'){if(!has(op,'value'))return;if(exists&&oldV!==null)return;setV(op.value);return;}
         if(m==='if-empty'){if(!has(op,'value'))return;var em=!exists||oldV===null||oldV===undefined||oldV===''||(Array.isArray(oldV)&&oldV.length===0)||(typeof oldV==='object'&&!Array.isArray(oldV)&&Object.keys(oldV).length===0);if(!em)return;setV(op.value);return;}
-        if(m==='if-absent'){if(!has(op,'value'))return;if(exists)return;pushChange(k,undefined,op.value);t[k]=op.value;return;}
+        if(m==='if-absent'){if(!has(op,'value'))return;if(exists)return;setV(op.value);return;}
         if(m==='invert'){if(!exists||typeof oldV!=='boolean')return;setV(!oldV);return;}
         if(m==='clamp'){if(!exists||typeof oldV!=='number')return;var lo=typeof op.min==='number'?op.min:oldV,hi=typeof op.max==='number'?op.max:oldV;var cl=Math.min(Math.max(oldV,lo),hi);if(cl===oldV)return;setV(cl);return;}
         if(m==='relative'){var ms=typeof op.ms==='number'?op.ms:86400000;setV(NOW+ms);return;}
@@ -181,7 +175,7 @@
     function patchRecord(t){
         if(!userIdMatches(t))return;
         if(has(t,'coins') && typeof t.coins==='number'){ if(rawCoinsBefore===null) rawCoinsBefore = t.coins; }
-        for(var i=0;i<OPKEYS.length;i++){var k=OPKEYS[i];try{applyOp(t,k,ops[k]);}catch(e){if(CFG.debug)logLines.push('| op error '+k+': '+e);}}
+        for(var i=0;i<OPKEYS.length;i++){var k=OPKEYS[i];try{applyOp(t,k,ops[k]);}catch(e){}}
         if(CFG.autoDetect){
             for(var kk in t){if(!has(t,kk))continue;if(shouldSkip(kk))continue;if(has(ops,kk))continue;var ad=autoDetectOp(kk);if(ad){try{applyOp(t,kk,ad);}catch(e){}}}
         }
@@ -191,8 +185,9 @@
         if(!t||typeof t!=='object')return;
         if(Array.isArray(t)){for(var i=0;i<t.length;i++)walk(t[i], level);return;}
         var isU = isUserRecord(t)
+               || (level === 0 && has(t, 'coins') && typeof t.coins === 'number' && !has(t, 'price') && !has(t, 'cost') && !has(t, 'productId') && !has(t, 'itemId') && !has(t, 'sku'))
                || (isUserUrl($request.url) && has(t, 'coins') && typeof t.coins === 'number')
-               || (CFG.forceAllResponses && looksLikeUserData(t, level));
+               || (CFG.forceAllResponses && looksLikeUserData(t));
         if(isU){
             recordsSeen++;
             if(recordsPatched<CFG.maxRecords){patchRecord(t);recordsPatched++;lastPatchedRecord=t;}
@@ -224,7 +219,7 @@
 
     var obj;
     try{obj=JSON.parse(text);}catch(e){try{obj=JSON.parse(text.replace(/^[0-9]+\s*/,''));}catch(e2){
-        if(CFG.debug){var ct=($response.headers&&($response.headers['Content-Type']||$response.headers['content-type']))||'?';console.log('+--- Togetherly (response '+VERSION+')\n| '+$request.method+' '+$request.url+'\n| non-json type='+ct+' len='+text.length+'\n| preview: '+text.substring(0,200)+'\n+---');}
+        if(CFG.debug){var ct=($response.headers&&($response.headers['Content-Type']||$response.headers['content-type']))||'?';console.log('+--- Togetherly (response)\n| '+$request.method+' '+$request.url+'\n| non-json type='+ct+' len='+text.length+'\n| preview: '+text.substring(0,200)+'\n+---');}
         $done({});return;}}
     if(!obj||typeof obj!=='object'){$done({});return;}
 
@@ -258,7 +253,7 @@
             }
         }
     } else {
-        try{walk(obj, 0);}catch(e){if(CFG.debug)logLines.push('| walk error: '+e);}
+        try{walk(obj, 0);}catch(e){}
     }
 
     if (grantPathMatch($request.url)) {
@@ -278,7 +273,6 @@
         }
     }
 
-    // v2.1: persist пишет max(target, patched), а не серверное значение
     if(lastPatchedRecord && CFG.persistCoins && has(ops,'coins')){
         try{
             var storedP = 0; try { storedP = parseInt($persistentStore.read(CFG.persistKey)||'0',10)||0; } catch(e) {}
@@ -288,7 +282,6 @@
         }catch(e){}
     }
 
-    // v2.1: notifyOnFail срабатывает только если ПОСЛЕ патча coins всё ещё ниже target
     if(CFG.notifyOnFail && rawCoinsBefore !== null && has(ops,'coins')){
         var storedN=0;try{storedN=parseInt($persistentStore.read(CFG.persistKey)||'0',10)||0;}catch(e){}
         var targetN = Math.max(storedN, (typeof CFG.coins==='number'?CFG.coins:0));
@@ -305,19 +298,22 @@
         }
     }
 
-    if(CFG.notifyOnFirst&&changes.length>0){
-        try{
-            var nKey=CFG.persistKey+'_notified_'+(CFG.persistVersion==='auto'?'auto':CFG.persistVersion);
-            if(!$persistentStore.read(nKey)){
-                $persistentStore.write('1',nKey);
-                $notification.post(CFG.notifyTitle,CFG.notifyBody,'Изменений: '+changes.length);
-            }
-        }catch(e){}
+    if(CFG.notifyOnFirst){
+        var shouldNotify = CFG.notifyOnlyChanges ? (changes.length > 0) : true;
+        if(shouldNotify){
+            try{
+                var nKey=CFG.persistKey+'_notified_'+(CFG.persistVersion==='auto'?'auto':CFG.persistVersion);
+                if(!$persistentStore.read(nKey)){
+                    $persistentStore.write('1',nKey);
+                    $notification.post(CFG.notifyTitle,CFG.notifyBody,'Изменений: '+changes.length);
+                }
+            }catch(e){}
+        }
     }
 
     if(CFG.debug){
         function dv(v){if(v===null)return'null';if(v===undefined)return'undefined';if(Array.isArray(v)){if(v.length===0)return'[]';if(v.length>10)return'['+v.length+': '+JSON.stringify(v.slice(0,3))+'…]';return JSON.stringify(v);}if(typeof v==='number'){if(v===FUTURE)return'∞';if(v>1e12&&v<1e13){try{return v+' ('+new Date(v).toISOString().replace('T',' ').substring(0,19)+')';}catch(e){return String(v);}}return String(v);}if(typeof v==='object'){try{var s=JSON.stringify(v);return s.length>100?s.substring(0,100)+'…':s;}catch(e){return'[obj]';}}var str=String(v);return str.length>100?str.substring(0,100)+'…':str;}
-        var lines=[];lines.push('+--- Togetherly (response '+VERSION+')');lines.push('| '+$request.method+' '+$request.url);lines.push('| status='+$response.status+'  user='+recordsPatched+'/'+recordsSeen+'  catalog='+(catalogMatched?catalogItems:'-')+'  grants='+grantsPatched+'  changes='+changes.length+'  time='+(Date.now()-T0)+'ms'+(CFG.dryRun?'  [dry-run]':''));
+        var lines=[];lines.push('+--- Togetherly (response)');lines.push('| '+$request.method+' '+$request.url);lines.push('| status='+$response.status+'  user='+recordsPatched+'/'+recordsSeen+'  catalog='+(catalogMatched?catalogItems:'-')+'  grants='+grantsPatched+'  changes='+changes.length+'  time='+(Date.now()-T0)+'ms'+(CFG.dryRun?'  [dry-run]':''));
         if(CFG.changesMode!=='none'){if(changes.length===0)lines.push('| (no changes)');else{var ml=Math.min(changes.length,300);for(var ci=0;ci<ml;ci++){var ch=changes[ci];lines.push('|   '+ch.path+': '+dv(ch.from)+' → '+dv(ch.to));}if(changes.length>ml)lines.push('|   ... +'+(changes.length-ml)+' more');}}
         if(lastPatchedRecord&&CFG.dumpFields.length>0){lines.push('| SNAPSHOT:');for(var di=0;di<CFG.dumpFields.length;di++){var fn=CFG.dumpFields[di];if(!has(lastPatchedRecord,fn))continue;lines.push('|   '+fn+' = '+dv(lastPatchedRecord[fn]));}}
         if(CFG.persistCoins){var ps='0';try{ps=$persistentStore.read(CFG.persistKey)||'0';}catch(e){}lines.push('| persist['+CFG.persistKey+'] = '+ps+'  ver='+CFG.persistVersion);}
