@@ -171,6 +171,14 @@
     var records=Array.isArray(obj)?obj:[obj];
     for(var ri=0;ri<records.length&&ri<CFG.maxRecords;ri++){patchRecord(records[ri], allowInject, safeOnly);}
 
+    if(CFG.persistCoins && has(ops,'coins') && changes.length > 0){
+        try{
+            var storedW = parseInt($persistentStore.read(CFG.persistKey)||'0',10)||0;
+            var targetW = Math.max(storedW, typeof CFG.coins==='number'?CFG.coins:0);
+            if(targetW > storedW) $persistentStore.write(String(targetW), CFG.persistKey);
+        }catch(e){}
+    }
+
     if(CFG.debug){
         function dv(v){if(v===null)return'null';if(v===undefined)return'undefined';if(Array.isArray(v)){if(v.length===0)return'[]';if(v.length>10)return'['+v.length+': '+JSON.stringify(v.slice(0,3))+'…]';return JSON.stringify(v);}if(typeof v==='number'){if(v===FUTURE)return'∞';return String(v);}if(typeof v==='object'){try{var s=JSON.stringify(v);return s.length>100?s.substring(0,100)+'…':s;}catch(e){return'[obj]';}}var str=String(v);return str.length>100?str.substring(0,100)+'…':str;}
         var lines=[];lines.push('+--- Togetherly (request)');lines.push('| '+$request.method+' '+$request.url);lines.push('| records='+records.length+'  changes='+changes.length+'  injected='+injected+(isUserPatch?'  [inject:on'+(safeOnly?'+safe':'')+']':'  [inject:off]')+(CFG.dryRun?'  [dry-run]':''));
