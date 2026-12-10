@@ -2,6 +2,7 @@
     if (typeof $response === 'undefined' || !$response || $response.body === null || $response.body === undefined) { $done({}); return; }
 
     var T0 = Date.now();
+    var VERSION = 'v2.1';
     var ARG = {}; try { if (typeof $argument !== 'undefined' && $argument) ARG = JSON.parse($argument); } catch (e) {}
     var META = ['debug','logMax','maxLogBytes','futureTs','coins','ownedThemes','ownedIcons','ownedToys','ownedWear','unlockPremium','unlockAds','unlockDaily','unlockRewards','unlockBoosts','unlockOwned','fields','identify','dryRun','onlyPaths','skipPaths','maxRecords','changesMode','onlySuccessStatus','onlyIfResponseStatus','createMissing','dumpFields','urlExclude','onlyForUrls','skipIfBodyContains','persistCoins','persistKey','persistVersion','onlyUserIds','skipUserIds','autoDetect','notifyOnFirst','notifyTitle','notifyBody','notifyOnlyChanges','notifyOnFail','forceTheme','blockRealtime','autoUnlockCatalogs','catalogPaths','catalogFields','catalogZeroPrice','minGrant','grantPaths','forceAllResponses','dumpNonUser'];
 
@@ -48,7 +49,7 @@
         blockRealtime: ARG.blockRealtime === true,
         autoUnlockCatalogs: ARG.autoUnlockCatalogs !== false,
         catalogPaths: Array.isArray(ARG.catalogPaths) ? ARG.catalogPaths : ['themes','icons','toys','wear','features','badges','wishes','categories','shop'],
-        catalogFields: (ARG.catalogFields && typeof ARG.catalogFields === 'object' && !Array.isArray(ARG.catalogFields)) ? ARG.catalogFields : { owned: true, premium: false, unlocked: true, available: true, requires_plus: false, free: true, is_premium: false, is_locked: false },
+        catalogFields: (ARG.catalogFields && typeof ARG.catalogFields === 'object' && !Array.isArray(ARG.catalogFields)) ? ARG.catalogFields : { owned: true, premium: false, unlocked: true, available: true, requires_plus: false, free: true, is_premium: false, is_locked: false, locked: false },
         catalogZeroPrice: ARG.catalogZeroPrice !== false,
         minGrant: typeof ARG.minGrant === 'number' ? ARG.minGrant : null,
         grantPaths: Array.isArray(ARG.grantPaths) ? ARG.grantPaths : ['app-time','daily-bonus','ad-reward','memory-reward','bonus','reward'],
@@ -89,8 +90,8 @@
         }
     } catch (e) {}
 
-    if (CFG.blockRealtime && /\/api\/realtime(\?|$)/i.test($request.url)) {
-        if (CFG.debug) { console.log('+--- Togetherly (response)\n| '+$request.method+' '+$request.url+'\n| realtime blocked\n+---'); }
+    if (CFG.blockRealtime && /\/api\/realtime\b/i.test($request.url)) {
+        if (CFG.debug) { console.log('+--- Togetherly (response '+VERSION+')\n| '+$request.method+' '+$request.url+'\n| realtime blocked\n+---'); }
         try { $done({ body: '' }); return; } catch (e) { $done({}); return; }
     }
 
@@ -101,8 +102,19 @@
     function shouldSkip(k){ if(CFG.onlyPaths&&CFG.onlyPaths.length&&CFG.onlyPaths.indexOf(k)===-1)return true; if(CFG.skipPaths&&CFG.skipPaths.indexOf(k)!==-1)return true; return false; }
     function userIdMatches(t){ if(!t||typeof t!=='object')return false; var uid=t.id; if(CFG.onlyUserIds&&CFG.onlyUserIds.length){ if(!uid||CFG.onlyUserIds.indexOf(uid)===-1)return false; } if(CFG.skipUserIds&&CFG.skipUserIds.length){ if(uid&&CFG.skipUserIds.indexOf(uid)!==-1)return false; } return true; }
 
-    function looksLikeUserData(t) {
+    // v2.1: URL-хинт — эндпоинты, гарантированно возвращающие user-данные
+    function isUserUrl(url) {
+        if (!url) return false;
+        return /\/api\/user\//i.test(url) || /\/api\/collections\/users\//i.test(url);
+    }
+
+    function looksLikeUserData(t, level) {
         if (!t || typeof t !== 'object' || Array.isArray(t)) return false;
+        // coins + любой пользовательский намёк
+        if (has(t, 'coins') && (
+            has(t, 'plus') || has(t, 'id') || has(t, 'collectionId') ||
+            has(t, 'collectionName') || has(t, 'email') || has(t, 'plus_platform')
+        )) return true;
         var markers = ['coins','plus','plus_platform','plus_trial_until','theme_mode','ad_rewards_today','ad_views_today','owned_themes','last_daily_bonus_ms','streak_shield_until'];
         var count = 0;
         for (var i = 0; i < markers.length; i++) if (has(t, markers[i])) count++;
@@ -174,7 +186,19 @@
             for(var kk in t){if(!has(t,kk))continue;if(shouldSkip(kk))continue;if(has(ops,kk))continue;var ad=autoDetectOp(kk);if(ad){try{applyOp(t,kk,ad);}catch(e){}}}
         }
     }
-    function walk(t){if(!t||typeof t!=='object')return;if(Array.isArray(t)){for(var i=0;i<t.length;i++)walk(t[i]);return;}var isU=isUserRecord(t)||(CFG.forceAllResponses&&looksLikeUserData(t));if(isU){recordsSeen++;if(recordsPatched<CFG.maxRecords){patchRecord(t);recordsPatched++;lastPatchedRecord=t;}}for(var k in t){if(!has(t,k))continue;if(t[k]&&typeof t[k]==='object')walk(t[k]);}}
+    function walk(t, level){
+        if (level === undefined) level = 0;
+        if(!t||typeof t!=='object')return;
+        if(Array.isArray(t)){for(var i=0;i<t.length;i++)walk(t[i], level);return;}
+        var isU = isUserRecord(t)
+               || (isUserUrl($request.url) && has(t, 'coins') && typeof t.coins === 'number')
+               || (CFG.forceAllResponses && looksLikeUserData(t, level));
+        if(isU){
+            recordsSeen++;
+            if(recordsPatched<CFG.maxRecords){patchRecord(t);recordsPatched++;lastPatchedRecord=t;}
+        }
+        for(var k in t){if(!has(t,k))continue;if(t[k]&&typeof t[k]==='object')walk(t[k], level+1);}
+    }
 
     function catalogPathMatch(url) {
         if (!CFG.autoUnlockCatalogs) return false;
@@ -200,7 +224,7 @@
 
     var obj;
     try{obj=JSON.parse(text);}catch(e){try{obj=JSON.parse(text.replace(/^[0-9]+\s*/,''));}catch(e2){
-        if(CFG.debug){var ct=($response.headers&&($response.headers['Content-Type']||$response.headers['content-type']))||'?';console.log('+--- Togetherly (response)\n| '+$request.method+' '+$request.url+'\n| non-json type='+ct+' len='+text.length+'\n| preview: '+text.substring(0,200)+'\n+---');}
+        if(CFG.debug){var ct=($response.headers&&($response.headers['Content-Type']||$response.headers['content-type']))||'?';console.log('+--- Togetherly (response '+VERSION+')\n| '+$request.method+' '+$request.url+'\n| non-json type='+ct+' len='+text.length+'\n| preview: '+text.substring(0,200)+'\n+---');}
         $done({});return;}}
     if(!obj||typeof obj!=='object'){$done({});return;}
 
@@ -234,7 +258,7 @@
             }
         }
     } else {
-        try{walk(obj);}catch(e){if(CFG.debug)logLines.push('| walk error: '+e);}
+        try{walk(obj, 0);}catch(e){if(CFG.debug)logLines.push('| walk error: '+e);}
     }
 
     if (grantPathMatch($request.url)) {
@@ -254,26 +278,34 @@
         }
     }
 
-    if(lastPatchedRecord&&CFG.persistCoins&&has(ops,'coins')&&has(lastPatchedRecord,'coins')&&typeof lastPatchedRecord.coins==='number'){
-        try{$persistentStore.write(String(lastPatchedRecord.coins),CFG.persistKey);}catch(e){}
+    // v2.1: persist пишет max(target, patched), а не серверное значение
+    if(lastPatchedRecord && CFG.persistCoins && has(ops,'coins')){
+        try{
+            var storedP = 0; try { storedP = parseInt($persistentStore.read(CFG.persistKey)||'0',10)||0; } catch(e) {}
+            var targetP = Math.max(storedP, typeof CFG.coins==='number'?CFG.coins:0);
+            var patchedP = (typeof lastPatchedRecord.coins === 'number') ? lastPatchedRecord.coins : targetP;
+            $persistentStore.write(String(Math.max(targetP, patchedP)), CFG.persistKey);
+        }catch(e){}
     }
 
+    // v2.1: notifyOnFail срабатывает только если ПОСЛЕ патча coins всё ещё ниже target
     if(CFG.notifyOnFail && rawCoinsBefore !== null && has(ops,'coins')){
-        var stored2=0;try{stored2=parseInt($persistentStore.read(CFG.persistKey)||'0',10)||0;}catch(e){}
-        var targetCoins = Math.max(stored2, (typeof CFG.coins==='number'?CFG.coins:0));
-        if(rawCoinsBefore < targetCoins){
+        var storedN=0;try{storedN=parseInt($persistentStore.read(CFG.persistKey)||'0',10)||0;}catch(e){}
+        var targetN = Math.max(storedN, (typeof CFG.coins==='number'?CFG.coins:0));
+        var finalN = (lastPatchedRecord && typeof lastPatchedRecord.coins === 'number') ? lastPatchedRecord.coins : rawCoinsBefore;
+        if(finalN < targetN){
             try{
                 var nfKey='tl_coins_fail_notified';
                 var lastNotif = parseInt($persistentStore.read(nfKey)||'0',10)||0;
                 if(Date.now()-lastNotif > 60000){
                     $persistentStore.write(String(Date.now()), nfKey);
-                    $notification.post('Togetherly+', 'coins не записались', 'Сервер отдал '+rawCoinsBefore+', нужно '+targetCoins);
+                    $notification.post('Togetherly+', 'coins не записались', 'После патча: '+finalN+', нужно '+targetN);
                 }
             }catch(e){}
         }
     }
 
-    if(CFG.notifyOnFirst&&changes.length>0&&(!CFG.notifyOnlyChanges||changes.length>0)){
+    if(CFG.notifyOnFirst&&changes.length>0){
         try{
             var nKey=CFG.persistKey+'_notified_'+(CFG.persistVersion==='auto'?'auto':CFG.persistVersion);
             if(!$persistentStore.read(nKey)){
@@ -285,7 +317,7 @@
 
     if(CFG.debug){
         function dv(v){if(v===null)return'null';if(v===undefined)return'undefined';if(Array.isArray(v)){if(v.length===0)return'[]';if(v.length>10)return'['+v.length+': '+JSON.stringify(v.slice(0,3))+'…]';return JSON.stringify(v);}if(typeof v==='number'){if(v===FUTURE)return'∞';if(v>1e12&&v<1e13){try{return v+' ('+new Date(v).toISOString().replace('T',' ').substring(0,19)+')';}catch(e){return String(v);}}return String(v);}if(typeof v==='object'){try{var s=JSON.stringify(v);return s.length>100?s.substring(0,100)+'…':s;}catch(e){return'[obj]';}}var str=String(v);return str.length>100?str.substring(0,100)+'…':str;}
-        var lines=[];lines.push('+--- Togetherly (response)');lines.push('| '+$request.method+' '+$request.url);lines.push('| status='+$response.status+'  user='+recordsPatched+'/'+recordsSeen+'  catalog='+(catalogMatched?catalogItems:'-')+'  grants='+grantsPatched+'  changes='+changes.length+'  time='+(Date.now()-T0)+'ms'+(CFG.dryRun?'  [dry-run]':''));
+        var lines=[];lines.push('+--- Togetherly (response '+VERSION+')');lines.push('| '+$request.method+' '+$request.url);lines.push('| status='+$response.status+'  user='+recordsPatched+'/'+recordsSeen+'  catalog='+(catalogMatched?catalogItems:'-')+'  grants='+grantsPatched+'  changes='+changes.length+'  time='+(Date.now()-T0)+'ms'+(CFG.dryRun?'  [dry-run]':''));
         if(CFG.changesMode!=='none'){if(changes.length===0)lines.push('| (no changes)');else{var ml=Math.min(changes.length,300);for(var ci=0;ci<ml;ci++){var ch=changes[ci];lines.push('|   '+ch.path+': '+dv(ch.from)+' → '+dv(ch.to));}if(changes.length>ml)lines.push('|   ... +'+(changes.length-ml)+' more');}}
         if(lastPatchedRecord&&CFG.dumpFields.length>0){lines.push('| SNAPSHOT:');for(var di=0;di<CFG.dumpFields.length;di++){var fn=CFG.dumpFields[di];if(!has(lastPatchedRecord,fn))continue;lines.push('|   '+fn+' = '+dv(lastPatchedRecord[fn]));}}
         if(CFG.persistCoins){var ps='0';try{ps=$persistentStore.read(CFG.persistKey)||'0';}catch(e){}lines.push('| persist['+CFG.persistKey+'] = '+ps+'  ver='+CFG.persistVersion);}
