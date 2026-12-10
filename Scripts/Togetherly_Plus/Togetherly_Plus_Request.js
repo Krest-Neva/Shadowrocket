@@ -1,6 +1,6 @@
 (function () {
     var ARG = {}; try { if (typeof $argument !== 'undefined' && $argument) ARG = JSON.parse($argument); } catch (e) {}
-    var META = ['debug','logMax','maxLogBytes','futureTs','coins','ownedThemes','ownedIcons','ownedToys','ownedWear','unlockPremium','unlockAds','unlockDaily','unlockRewards','unlockBoosts','unlockOwned','fields','dryRun','onlyPaths','skipPaths','changesMode','createMissing','persistCoins','persistKey','persistVersion','urlExclude','maxRecords','onlyUserIds','skipUserIds','autoDetect','onlyIfRequestMethod','onlyForUrls','skipIfBodyContains','injectOwned','injectEnabled','noInjectIfBodyKeys','forceTheme','safeKeys'];
+    var META = ['debug','logMax','maxLogBytes','futureTs','coins','ownedThemes','ownedIcons','ownedToys','ownedWear','unlockPremium','unlockAds','unlockDaily','unlockRewards','unlockBoosts','unlockOwned','fields','dryRun','onlyPaths','skipPaths','changesMode','createMissing','persistCoins','persistKey','persistVersion','urlExclude','maxRecords','onlyUserIds','skipUserIds','autoDetect','onlyIfRequestMethod','onlyForUrls','skipIfBodyContains','injectOwned','injectEnabled','noInjectIfBodyKeys','forceTheme','safeKeys','onlyInjectUserRecord'];
 
     var CFG = {
         debug: ARG.debug === true,
@@ -36,6 +36,7 @@
         autoDetect: ARG.autoDetect !== false,
         injectOwned: ARG.injectOwned === true,
         injectEnabled: ARG.injectEnabled !== false,
+        onlyInjectUserRecord: ARG.onlyInjectUserRecord !== false,
         noInjectIfBodyKeys: Array.isArray(ARG.noInjectIfBodyKeys) ? ARG.noInjectIfBodyKeys : ['pair_id','email','password','oldPassword','passwordConfirm','token','verification'],
         safeKeys: Array.isArray(ARG.safeKeys) ? ARG.safeKeys : ['coins','plus','plus_platform','plus_trial_until','theme_mode','last_plus_grant_ms'],
         forceTheme: (ARG.forceTheme === 'dark' || ARG.forceTheme === 'light') ? ARG.forceTheme : null
@@ -74,16 +75,16 @@
         if(shouldSkip(k))return;
         var exists=has(t,k), oldV=exists?t[k]:undefined;
         var isObjOp=op!==null&&typeof op==='object'&&!Array.isArray(op)&&(has(op,'mode')||has(op,'value')||has(op,'from')||has(op,'to')||has(op,'ms')||has(op,'min')||has(op,'max'));
-        function setV(nv){ if(exists&&JSON.stringify(oldV)===JSON.stringify(nv))return; if(!exists&&!CFG.createMissing)return; pushChange(k,oldV,nv); t[k]=nv; }
+        function setV(nv){ if(exists&&JSON.stringify(oldV)===JSON.stringify(nv))return; pushChange(k,oldV,nv); t[k]=nv; }
         if(!isObjOp){setV(op);return;}
         var m=op.mode||'set';
         if(m==='keep')return;
         if(m==='set'){if(has(op,'value'))setV(op.value);return;}
         if(m==='inject'){if(!has(op,'value'))return;if(exists&&JSON.stringify(oldV)===JSON.stringify(op.value))return;pushChange(k,oldV,op.value);t[k]=op.value;if(!exists)injected++;return;}
-        if(m==='future'){if(!exists){if(!CFG.createMissing)return;pushChange(k,undefined,FUTURE);t[k]=FUTURE;injected++;return;}if(typeof oldV==='number'&&oldV>=FUTURE)return;setV(FUTURE);return;}
-        if(m==='now'){if(!exists){if(!CFG.createMissing)return;pushChange(k,undefined,Date.now());t[k]=Date.now();injected++;return;}if(typeof oldV==='number'&&oldV>0)return;setV(Date.now());return;}
-        if(m==='range'){if(!exists)return;var f=typeof op.from==='number'?op.from:1,to=typeof op.to==='number'?op.to:100;if(to<f)return;if(Array.isArray(oldV)&&oldV.length===(to-f+1)&&oldV[0]===f&&oldV[oldV.length-1]===to)return;var a=[];for(var i=f;i<=to;i++)a.push(i);setV(a);return;}
-        if(m==='empty'){if(!exists)return;if(Array.isArray(oldV)&&oldV.length===0)return;setV([]);return;}
+        if(m==='future'){if(!exists){pushChange(k,undefined,FUTURE);t[k]=FUTURE;injected++;return;}if(typeof oldV==='number'&&oldV>=FUTURE)return;setV(FUTURE);return;}
+        if(m==='now'){if(!exists){pushChange(k,undefined,Date.now());t[k]=Date.now();injected++;return;}if(typeof oldV==='number'&&oldV>0)return;setV(Date.now());return;}
+        if(m==='range'){var f=typeof op.from==='number'?op.from:1,to=typeof op.to==='number'?op.to:100;if(to<f)return;if(exists&&Array.isArray(oldV)&&oldV.length===(to-f+1)&&oldV[0]===f&&oldV[oldV.length-1]===to)return;var a=[];for(var i=f;i<=to;i++)a.push(i);setV(a);return;}
+        if(m==='empty'){if(exists&&Array.isArray(oldV)&&oldV.length===0)return;setV([]);return;}
         if(m==='append'){if(!has(op,'value'))return;var ta=Array.isArray(op.value)?op.value:[op.value],cur=exists&&Array.isArray(oldV)?oldV.slice():[],added=false;for(var j=0;j<ta.length;j++)if(cur.indexOf(ta[j])===-1){cur.push(ta[j]);added=true;}if(!added&&exists)return;setV(cur);return;}
         if(m==='merge'){if(!has(op,'value'))return;var mv=Array.isArray(op.value)?op.value:[op.value],mc=exists&&Array.isArray(oldV)?oldV.slice():[],madded=false;for(var mi=0;mi<mv.length;mi++)if(mc.indexOf(mv[mi])===-1){mc.push(mv[mi]);madded=true;}if(!madded&&exists)return;setV(mc);return;}
         if(m==='min'){if(!has(op,'value'))return;if(!exists)return;if(typeof oldV==='number'&&oldV>=op.value)return;setV(op.value);return;}
@@ -94,7 +95,7 @@
         if(m==='invert'){if(!exists||typeof oldV!=='boolean')return;setV(!oldV);return;}
         if(m==='clamp'){if(!exists||typeof oldV!=='number')return;var lo=typeof op.min==='number'?op.min:oldV,hi=typeof op.max==='number'?op.max:oldV;var cl=Math.min(Math.max(oldV,lo),hi);if(cl===oldV)return;setV(cl);return;}
         if(m==='relative'){setV(Date.now()+(typeof op.ms==='number'?op.ms:86400000));return;}
-        if(m==='persist-min'){var stored=0;try{stored=parseInt($persistentStore.read(CFG.persistKey)||'0',10)||0;}catch(e){}var tv=Math.max(stored,typeof op.value==='number'?op.value:0);if(!exists){if(!CFG.createMissing)return;pushChange(k,undefined,tv);t[k]=tv;injected++;return;}if(typeof oldV==='number'&&oldV>=tv)return;setV(tv);return;}
+        if(m==='persist-min'){var stored=0;try{stored=parseInt($persistentStore.read(CFG.persistKey)||'0',10)||0;}catch(e){}var tv=Math.max(stored,typeof op.value==='number'?op.value:0);if(!exists){pushChange(k,undefined,tv);t[k]=tv;injected++;return;}if(typeof oldV==='number'&&oldV>=tv)return;setV(tv);return;}
     }
 
     var ops={};
@@ -104,7 +105,7 @@
     if(CFG.unlockRewards){ops.last_memory_reward_ms={mode:'max',value:0};ops.last_memory_reward_at={mode:'set',value:''};ops.task_rewards_date={mode:'set',value:''};ops.task_rewards_ids={mode:'set',value:''};}
     if(CFG.unlockBoosts){ops.streak_shield_until={mode:'future'};ops.spa_until={mode:'future'};ops.sunrise_until={mode:'future'};ops.secrets_until={mode:'future'};}
     if(CFG.unlockOwned&&CFG.injectOwned){ops.owned_themes={mode:'range',from:CFG.ownedThemes[0],to:CFG.ownedThemes[1]};ops.owned_icons={mode:'range',from:CFG.ownedIcons[0],to:CFG.ownedIcons[1]};ops.owned_toys={mode:'range',from:CFG.ownedToys[0],to:CFG.ownedToys[1]};ops.owned_wear={mode:'range',from:CFG.ownedWear[0],to:CFG.ownedWear[1]};}
-    if(CFG.forceTheme){ops.theme_mode={mode:'inject',value:CFG.forceTheme};}
+    if(CFG.forceTheme){ops.theme_mode={mode:'set',value:CFG.forceTheme};}
 
     for(var ak in ARG){if(!has(ARG,ak))continue;if(META.indexOf(ak)!==-1)continue;if(ak.indexOf('.')!==-1)continue;if(!has(ops,ak))ops[ak]=ARG[ak];}
     for(var fk in CFG.fields){if(!has(CFG.fields,fk))continue;ops[fk]=CFG.fields[fk];}
@@ -129,11 +130,8 @@
         for(var i=0;i<OPKEYS.length;i++){
             var k=OPKEYS[i];
             if(safeOnly && !isSafeKey(k)) continue;
-            if(!allowInject&&!has(t,k)&&CFG.injectOwned===false){
-                var opk=ops[k];
-                var isInjMode=opk&&typeof opk==='object'&&(opk.mode==='set'||opk.mode==='future'||opk.mode==='now'||opk.mode==='inject'||opk.mode==='persist-min');
-                if(!isInjMode)continue;
-            }
+            if(!allowInject && !has(t,k)) continue;
+            if(!has(t,k) && /^owned_/i.test(k) && !CFG.injectOwned) continue;
             try{applyOp(t,k,ops[k]);}catch(e){if(CFG.debug)logLines.push('| op error '+k+': '+e);}
         }
         if(CFG.autoDetect){
@@ -162,15 +160,16 @@
     }
     if(!obj||typeof obj!=='object'){$done({});return;}
 
-    var records=Array.isArray(obj)?obj:[obj];
-    var allowInject = CFG.injectEnabled && !Array.isArray(obj) && method === 'PATCH';
+    var isUserPatch = CFG.injectEnabled && method === 'PATCH' && /\/api\/collections\/users\/records\//.test($request.url) && !Array.isArray(obj);
+    var allowInject = isUserPatch;
     var safeOnly = allowInject && bodyHasSensitiveKey(obj);
+    var records=Array.isArray(obj)?obj:[obj];
     var totalChanged=0;
     for(var ri=0;ri<records.length&&ri<CFG.maxRecords;ri++){totalChanged+=patchRecord(records[ri], allowInject, safeOnly);}
 
     if(CFG.debug){
         function dv(v){if(v===null)return'null';if(v===undefined)return'undefined';if(Array.isArray(v)){if(v.length===0)return'[]';if(v.length>10)return'['+v.length+': '+JSON.stringify(v.slice(0,3))+'…]';return JSON.stringify(v);}if(typeof v==='number'){if(v===FUTURE)return'∞';return String(v);}if(typeof v==='object'){try{var s=JSON.stringify(v);return s.length>100?s.substring(0,100)+'…':s;}catch(e){return'[obj]';}}var str=String(v);return str.length>100?str.substring(0,100)+'…':str;}
-        var lines=[];lines.push('+--- Togetherly (request)');lines.push('| '+$request.method+' '+$request.url);lines.push('| records='+records.length+'  changes='+changes.length+'  injected='+injected+(allowInject?'  [inject:on'+(safeOnly?'+safe':'')+']':'  [inject:off]')+(CFG.dryRun?'  [dry-run]':''));
+        var lines=[];lines.push('+--- Togetherly (request)');lines.push('| '+$request.method+' '+$request.url);lines.push('| records='+records.length+'  changes='+changes.length+'  injected='+injected+(isUserPatch?'  [inject:on'+(safeOnly?'+safe':'')+']':'  [inject:off]')+(CFG.dryRun?'  [dry-run]':''));
         if(CFG.changesMode!=='none'){if(changes.length===0)lines.push('| (no changes)');else{var ml=Math.min(changes.length,200);for(var ci=0;ci<ml;ci++){var ch=changes[ci];lines.push('|   '+ch.path+': '+dv(ch.from)+' → '+dv(ch.to));}if(changes.length>ml)lines.push('|   ... +'+(changes.length-ml)+' more');}}
         if(CFG.persistCoins){var ps='0';try{ps=$persistentStore.read(CFG.persistKey)||'0';}catch(e){}lines.push('| persist['+CFG.persistKey+'] = '+ps);}
         lines.push('+---');var ls=lines.join('\n');
