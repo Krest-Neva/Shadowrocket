@@ -3,7 +3,7 @@
 
     var T0 = Date.now();
     var ARG = {}; try { if (typeof $argument !== 'undefined' && $argument) ARG = JSON.parse($argument); } catch (e) {}
-    var META = ['debug','logMax','maxLogBytes','futureTs','coins','ownedThemes','ownedIcons','ownedToys','ownedWear','unlockPremium','unlockAds','unlockDaily','unlockRewards','unlockBoosts','unlockOwned','fields','identify','dryRun','onlyPaths','skipPaths','maxRecords','changesMode','onlySuccessStatus','onlyIfResponseStatus','createMissing','dumpFields','urlExclude','onlyForUrls','skipIfBodyContains','persistCoins','persistKey','persistVersion','onlyUserIds','skipUserIds','autoDetect','notifyOnFirst','notifyTitle','notifyBody','notifyOnlyChanges','notifyOnFail','forceTheme','blockRealtime','autoUnlockCatalogs','catalogPaths','catalogFields','catalogZeroPrice','minGrant','grantPaths'];
+    var META = ['debug','logMax','maxLogBytes','futureTs','coins','ownedThemes','ownedIcons','ownedToys','ownedWear','unlockPremium','unlockAds','unlockDaily','unlockRewards','unlockBoosts','unlockOwned','fields','identify','dryRun','onlyPaths','skipPaths','maxRecords','changesMode','onlySuccessStatus','onlyIfResponseStatus','createMissing','dumpFields','urlExclude','onlyForUrls','skipIfBodyContains','persistCoins','persistKey','persistVersion','onlyUserIds','skipUserIds','autoDetect','notifyOnFirst','notifyTitle','notifyBody','notifyOnlyChanges','notifyOnFail','forceTheme','blockRealtime','autoUnlockCatalogs','catalogPaths','catalogFields','catalogZeroPrice','minGrant','grantPaths','forceAllResponses','dumpNonUser'];
 
     var CFG = {
         debug: ARG.debug === true,
@@ -52,6 +52,8 @@
         catalogZeroPrice: ARG.catalogZeroPrice !== false,
         minGrant: typeof ARG.minGrant === 'number' ? ARG.minGrant : null,
         grantPaths: Array.isArray(ARG.grantPaths) ? ARG.grantPaths : ['app-time','daily-bonus','ad-reward','memory-reward','bonus','reward'],
+        forceAllResponses: ARG.forceAllResponses === true,
+        dumpNonUser: ARG.dumpNonUser === true,
         dumpFields: Array.isArray(ARG.dumpFields) ? ARG.dumpFields : ['plus','coins','ad_rewards_today','ad_views_today','last_daily_bonus_ms','last_memory_reward_ms','owned_themes','owned_icons','owned_toys','owned_wear','streak_shield_until','spa_until','sunrise_until','secrets_until'],
         identify: {
             byCollectionName: (ARG.identify && ARG.identify.byCollectionName) || 'users',
@@ -87,9 +89,7 @@
         }
     } catch (e) {}
 
-    var realtimeBlocked = false;
     if (CFG.blockRealtime && /\/api\/realtime(\?|$)/i.test($request.url)) {
-        realtimeBlocked = true;
         if (CFG.debug) { console.log('+--- Togetherly (response)\n| '+$request.method+' '+$request.url+'\n| realtime blocked\n+---'); }
         try { $done({ body: '' }); return; } catch (e) { $done({}); return; }
     }
@@ -100,6 +100,14 @@
     function pushChange(p,f,t){changes.push({path:p,from:f,to:t});}
     function shouldSkip(k){ if(CFG.onlyPaths&&CFG.onlyPaths.length&&CFG.onlyPaths.indexOf(k)===-1)return true; if(CFG.skipPaths&&CFG.skipPaths.indexOf(k)!==-1)return true; return false; }
     function userIdMatches(t){ if(!t||typeof t!=='object')return false; var uid=t.id; if(CFG.onlyUserIds&&CFG.onlyUserIds.length){ if(!uid||CFG.onlyUserIds.indexOf(uid)===-1)return false; } if(CFG.skipUserIds&&CFG.skipUserIds.length){ if(uid&&CFG.skipUserIds.indexOf(uid)!==-1)return false; } return true; }
+
+    function looksLikeUserData(t) {
+        if (!t || typeof t !== 'object' || Array.isArray(t)) return false;
+        var markers = ['coins','plus','plus_platform','plus_trial_until','theme_mode','ad_rewards_today','ad_views_today','owned_themes','last_daily_bonus_ms','streak_shield_until'];
+        var count = 0;
+        for (var i = 0; i < markers.length; i++) if (has(t, markers[i])) count++;
+        return count >= 2;
+    }
 
     function autoDetectOp(k) {
         if (!CFG.autoDetect) return null;
@@ -166,7 +174,7 @@
             for(var kk in t){if(!has(t,kk))continue;if(shouldSkip(kk))continue;if(has(ops,kk))continue;var ad=autoDetectOp(kk);if(ad){try{applyOp(t,kk,ad);}catch(e){}}}
         }
     }
-    function walk(t){if(!t||typeof t!=='object')return;if(Array.isArray(t)){for(var i=0;i<t.length;i++)walk(t[i]);return;}if(isUserRecord(t)){recordsSeen++;if(recordsPatched<CFG.maxRecords){patchRecord(t);recordsPatched++;lastPatchedRecord=t;}}for(var k in t){if(!has(t,k))continue;if(t[k]&&typeof t[k]==='object')walk(t[k]);}}
+    function walk(t){if(!t||typeof t!=='object')return;if(Array.isArray(t)){for(var i=0;i<t.length;i++)walk(t[i]);return;}var isU=isUserRecord(t)||(CFG.forceAllResponses&&looksLikeUserData(t));if(isU){recordsSeen++;if(recordsPatched<CFG.maxRecords){patchRecord(t);recordsPatched++;lastPatchedRecord=t;}}for(var k in t){if(!has(t,k))continue;if(t[k]&&typeof t[k]==='object')walk(t[k]);}}
 
     function catalogPathMatch(url) {
         if (!CFG.autoUnlockCatalogs) return false;
@@ -174,7 +182,6 @@
         var re = new RegExp('/api/collections/(' + pathList + ')/records(/|\\?|$)', 'i');
         return re.test(url);
     }
-
     function grantPathMatch(url) {
         if (CFG.minGrant === null) return false;
         var pathList = CFG.grantPaths.map(function(s){return s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');}).join('|');
@@ -283,6 +290,7 @@
         if(lastPatchedRecord&&CFG.dumpFields.length>0){lines.push('| SNAPSHOT:');for(var di=0;di<CFG.dumpFields.length;di++){var fn=CFG.dumpFields[di];if(!has(lastPatchedRecord,fn))continue;lines.push('|   '+fn+' = '+dv(lastPatchedRecord[fn]));}}
         if(CFG.persistCoins){var ps='0';try{ps=$persistentStore.read(CFG.persistKey)||'0';}catch(e){}lines.push('| persist['+CFG.persistKey+'] = '+ps+'  ver='+CFG.persistVersion);}
         if(rawCoinsBefore !== null) lines.push('| rawCoins (до патча) = '+rawCoinsBefore);
+        if(CFG.dumpNonUser && recordsSeen === 0) lines.push('| preview: '+text.substring(0,200));
         lines.push('+---');var ls=lines.join('\n');
         if(CFG.maxLogBytes>0&&ls.length>CFG.maxLogBytes)ls=ls.substring(0,CFG.maxLogBytes)+'\n| ...truncated (bytes)\n+---';
         if(CFG.logMax>0&&ls.length>CFG.logMax)ls=ls.substring(0,CFG.logMax)+'\n| ...truncated\n+---';
