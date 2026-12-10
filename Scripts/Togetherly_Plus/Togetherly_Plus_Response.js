@@ -47,7 +47,7 @@
         forceTheme: (ARG.forceTheme === 'dark' || ARG.forceTheme === 'light') ? ARG.forceTheme : null,
         blockRealtime: ARG.blockRealtime === true,
         autoUnlockCatalogs: ARG.autoUnlockCatalogs !== false,
-        catalogPaths: Array.isArray(ARG.catalogPaths) ? ARG.catalogPaths : ['themes','icons','toys','wear','features','badges','wishes','categories','shop'],
+        catalogPaths: Array.isArray(ARG.catalogPaths) ? ARG.catalogPaths : ['themes','icons','toys','wear','features','badges','wishes','categories','shop','catalog_items','catalog'],
         catalogFields: (ARG.catalogFields && typeof ARG.catalogFields === 'object' && !Array.isArray(ARG.catalogFields)) ? ARG.catalogFields : { owned: true, premium: false, unlocked: true, available: true, requires_plus: false, free: true, is_premium: false, is_locked: false, locked: false },
         catalogZeroPrice: ARG.catalogZeroPrice !== false,
         minGrant: typeof ARG.minGrant === 'number' ? ARG.minGrant : null,
@@ -89,7 +89,7 @@
         }
     } catch (e) {}
 
-    if (CFG.blockRealtime && /\/realtime(\/|\?|$)/i.test($request.url)) {
+    if (CFG.blockRealtime && /\/realtime\b|\/centrifugo\b|\/connection\/websocket\b|\/connection\/sse\b|\/emulation\b/i.test($request.url)) {
         if (CFG.debug) { console.log('+--- Togetherly (response)\n| '+$request.method+' '+$request.url+'\n| realtime blocked\n+---'); }
         try { $done({ body: '' }); return; } catch (e) { $done({}); return; }
     }
@@ -103,16 +103,21 @@
 
     function isUserUrl(url) {
         if (!url) return false;
-        return /\/api\/user\b/i.test(url) || /\/api\/collections\/users\b/i.test(url);
+        return /\/api\/(user|coins)\b/i.test(url) || /\/api\/collections\/users\b/i.test(url);
+    }
+
+    function isFullUserRecord(t) {
+        if (!t || typeof t !== 'object' || Array.isArray(t)) return false;
+        var markers = ['plus','plus_platform','plus_trial_until','theme_mode','ad_rewards_today','ad_views_today','owned_themes','last_daily_bonus_ms','streak_shield_until'];
+        var count = 0;
+        for (var i = 0; i < markers.length; i++) if (has(t, markers[i])) count++;
+        return count >= 2;
     }
 
     function looksLikeUserData(t) {
         if (!t || typeof t !== 'object' || Array.isArray(t)) return false;
         if (has(t, 'coins') && (has(t, 'plus') || has(t, 'id') || has(t, 'collectionId') || has(t, 'collectionName') || has(t, 'email') || has(t, 'plus_platform'))) return true;
-        var markers = ['coins','plus','plus_platform','plus_trial_until','theme_mode','ad_rewards_today','ad_views_today','owned_themes','last_daily_bonus_ms','streak_shield_until'];
-        var count = 0;
-        for (var i = 0; i < markers.length; i++) if (has(t, markers[i])) count++;
-        return count >= 2;
+        return isFullUserRecord(t);
     }
 
     function autoDetectOp(k) {
@@ -171,7 +176,19 @@
     }
 
     var OPKEYS=[];for(var ok2 in ops)if(has(ops,ok2))OPKEYS.push(ok2);
-    function isUserRecord(t){if(!t||typeof t!=='object')return false;if(t.collectionName===CFG.identify.byCollectionName)return true;if(t.collectionId===CFG.identify.byCollectionId)return true;if(CFG.identify.byFields&&CFG.identify.byFields.length){var all=true;for(var i=0;i<CFG.identify.byFields.length;i++)if(!has(t,CFG.identify.byFields[i])){all=false;break;}if(all)return true;}return false;}
+
+    function isUserRecord(t){
+        if(!t||typeof t!=='object')return false;
+        if(t.collectionName===CFG.identify.byCollectionName)return true;
+        if(t.collectionId===CFG.identify.byCollectionId)return true;
+        if(isUserUrl($request.url)&&CFG.identify.byFields&&CFG.identify.byFields.length){
+            var all=true;
+            for(var i=0;i<CFG.identify.byFields.length;i++)if(!has(t,CFG.identify.byFields[i])){all=false;break;}
+            if(all)return true;
+        }
+        return false;
+    }
+
     function patchRecord(t){
         if(!userIdMatches(t))return;
         if(has(t,'coins') && typeof t.coins==='number'){ if(rawCoinsBefore===null) rawCoinsBefore = t.coins; }
@@ -180,17 +197,27 @@
             for(var kk in t){if(!has(t,kk))continue;if(shouldSkip(kk))continue;if(has(ops,kk))continue;var ad=autoDetectOp(kk);if(ad){try{applyOp(t,kk,ad);}catch(e){}}}
         }
     }
+
+    function patchMinimal(t){
+        if(!has(ops,'coins'))return;
+        if(has(t,'coins') && typeof t.coins==='number'){ if(rawCoinsBefore===null) rawCoinsBefore = t.coins; }
+        try{applyOp(t,'coins',ops.coins);}catch(e){}
+    }
+
     function walk(t, level){
         if (level === undefined) level = 0;
         if(!t||typeof t!=='object')return;
         if(Array.isArray(t)){for(var i=0;i<t.length;i++)walk(t[i], level);return;}
-        var isU = isUserRecord(t)
-               || (level === 0 && has(t, 'coins') && typeof t.coins === 'number' && !has(t, 'price') && !has(t, 'cost') && !has(t, 'productId') && !has(t, 'itemId') && !has(t, 'sku'))
-               || (isUserUrl($request.url) && has(t, 'coins') && typeof t.coins === 'number')
-               || (CFG.forceAllResponses && looksLikeUserData(t));
-        if(isU){
+
+        var isFullUser = isUserRecord(t) || isFullUserRecord(t) || (CFG.forceAllResponses && looksLikeUserData(t));
+        var isMinimalCoins = !isFullUser && level === 0 && typeof t.coins === 'number' && (isUserUrl($request.url) || CFG.forceAllResponses) && !has(t, 'price') && !has(t, 'cost') && !has(t, 'productId') && !has(t, 'sku') && !has(t, 'itemId');
+
+        if(isFullUser || isMinimalCoins){
             recordsSeen++;
-            if(recordsPatched<CFG.maxRecords){patchRecord(t);recordsPatched++;lastPatchedRecord=t;}
+            if(recordsPatched<CFG.maxRecords){
+                if(isMinimalCoins) patchMinimal(t); else patchRecord(t);
+                recordsPatched++; lastPatchedRecord = t;
+            }
         }
         for(var k in t){if(!has(t,k))continue;if(t[k]&&typeof t[k]==='object')walk(t[k], level+1);}
     }
@@ -201,12 +228,13 @@
         var re = new RegExp('/api/collections/(' + pathList + ')/records(/|\\?|$)', 'i');
         return re.test(url);
     }
+
     function grantPathMatch(url) {
-        if (CFG.minGrant === null) return false;
+        if (!CFG.grantPaths || !CFG.grantPaths.length) return false;
         var pathList = CFG.grantPaths.map(function(s){return s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');}).join('|');
-        var re = new RegExp('/api/(?:user|collections/users)/[^/]*(' + pathList + ')(/|\\?|$)', 'i');
+        var re = new RegExp('/api/(?:user|collections/users|coins)/[^/]*(' + pathList + ')(/|\\?|$)', 'i');
         if (re.test(url)) return true;
-        var re2 = new RegExp('/api/(?:user|collections/users)/.*(' + pathList + ').*', 'i');
+        var re2 = new RegExp('/api/(?:user|collections/users|coins)/.*(' + pathList + ').*', 'i');
         return re2.test(url);
     }
 
@@ -231,22 +259,27 @@
                 var it = itemsArr[ii];
                 if (!it || typeof it !== 'object') continue;
                 catalogItems++;
-                for (var cfk in CFG.catalogFields) {
-                    if (!has(CFG.catalogFields, cfk)) continue;
-                    if (shouldSkip(cfk)) continue;
-                    if (!has(it, cfk) && !CFG.createMissing) continue;
-                    if (it[cfk] !== CFG.catalogFields[cfk]) {
-                        pushChange('items['+ii+'].'+cfk, it[cfk], CFG.catalogFields[cfk]);
-                        it[cfk] = CFG.catalogFields[cfk];
+                var targets = [it];
+                if (it.data && typeof it.data === 'object' && !Array.isArray(it.data)) targets.push(it.data);
+                for (var ti = 0; ti < targets.length; ti++) {
+                    var tgt = targets[ti];
+                    for (var cfk in CFG.catalogFields) {
+                        if (!has(CFG.catalogFields, cfk)) continue;
+                        if (shouldSkip(cfk)) continue;
+                        if (!has(tgt, cfk) && !CFG.createMissing) continue;
+                        if (tgt[cfk] !== CFG.catalogFields[cfk]) {
+                            pushChange('items['+ii+'].'+(ti===1?'data.':'')+cfk, tgt[cfk], CFG.catalogFields[cfk]);
+                            tgt[cfk] = CFG.catalogFields[cfk];
+                        }
                     }
-                }
-                if (CFG.catalogZeroPrice) {
-                    for (var pk in it) {
-                        if (!has(it, pk)) continue;
-                        if (shouldSkip(pk)) continue;
-                        if (/^(price|cost)(_|$)/i.test(pk) && typeof it[pk] === 'number' && it[pk] > 0) {
-                            pushChange('items['+ii+'].'+pk, it[pk], 0);
-                            it[pk] = 0;
+                    if (CFG.catalogZeroPrice) {
+                        for (var pk in tgt) {
+                            if (!has(tgt, pk)) continue;
+                            if (shouldSkip(pk)) continue;
+                            if (/^(price|cost)(_|$)/i.test(pk) && typeof tgt[pk] === 'number' && tgt[pk] > 0) {
+                                pushChange('items['+ii+'].'+(ti===1?'data.':'')+pk, tgt[pk], 0);
+                                tgt[pk] = 0;
+                            }
                         }
                     }
                 }
@@ -257,7 +290,7 @@
     }
 
     if (grantPathMatch($request.url)) {
-        if (typeof obj.granted === 'number' && obj.granted < CFG.minGrant) {
+        if (CFG.minGrant !== null && typeof obj.granted === 'number' && obj.granted < CFG.minGrant) {
             pushChange('granted', obj.granted, CFG.minGrant);
             obj.granted = CFG.minGrant;
             grantsPatched++;
