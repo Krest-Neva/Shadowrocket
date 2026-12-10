@@ -1,369 +1,346 @@
 (function () {
+    if (typeof $response === 'undefined' || !$response || $response.body === null || $response.body === undefined) {
+        $done({});
+        return;
+    }
+
+    var T0 = Date.now();
+    var ARG = {};
+    try { if (typeof $argument !== 'undefined' && $argument) ARG = JSON.parse($argument); } catch (e) {}
+
+    var META = ['debug','logMax','futureTs','coins','ownedThemes','ownedIcons','ownedToys','ownedWear','unlockPremium','unlockAds','unlockDaily','unlockRewards','unlockBoosts','unlockOwned','fields','identify','dryRun','onlyPaths','skipPaths','maxRecords','changesMode','onlySuccessStatus','createMissing','dumpFields','urlExclude'];
+
     var CFG = {
-        color: true,
-        time: true,
-        size: true,
-        contentType: true,
-        headers: false,
-        compactBody: false,
-        maxPrintLength: 4000,
-        highlight: ['plus', 'premium', 'subscri', 'owned_', 'trial', 'grant'],
-        counter: true,
-        ignoreTypes: ['image/', 'video/', 'audio/', 'font/'],
-        showUrlParts: true,
-        repairMojibake: true,
-        showChanges: true,
-        showPremiumSubset: true,
-        maxChangesLog: 200,
-        maxLogChars: 16000,
-        dryRun: false,
-        onlySuccessStatus: false
-    };
-
-    var t0 = Date.now();
-    var url = $request.url;
-    var method = $request.method;
-    var reqHeaders = $request.headers;
-    var hasResponse = typeof $response !== 'undefined' && $response !== null;
-    var resStatus = hasResponse ? $response.status : null;
-    var resHeaders = hasResponse ? $response.headers : null;
-    var originalReqBody = $request.body;
-    var originalResBody = hasResponse ? $response.body : null;
-
-    var safeString = function (v) {
-        if (v === null || v === undefined) return '';
-        if (typeof v === 'string') return v;
-        try { return String(v); } catch (e) { return ''; }
-    };
-
-    var bytesToUtf8 = function (bytes) {
-        try {
-            if (typeof TextDecoder !== 'undefined') {
-                return new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-            }
-        } catch (e1) {}
-        try {
-            var bin = '';
-            for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i] & 0xff);
-            return decodeURIComponent(escape(bin));
-        } catch (e2) {
-            var out = '';
-            for (var j = 0; j < bytes.length; j++) out += String.fromCharCode(bytes[j] & 0xff);
-            return out;
+        debug: ARG.debug === true,
+        logMax: typeof ARG.logMax === 'number' ? ARG.logMax : 8000,
+        futureTs: typeof ARG.futureTs === 'number' ? ARG.futureTs : 9999999999999,
+        coins: ARG.coins !== undefined ? ARG.coins : 99999,
+        ownedThemes: Array.isArray(ARG.ownedThemes) ? ARG.ownedThemes : [1, 200],
+        ownedIcons: Array.isArray(ARG.ownedIcons) ? ARG.ownedIcons : [1, 200],
+        ownedToys: Array.isArray(ARG.ownedToys) ? ARG.ownedToys : [1, 100],
+        ownedWear: Array.isArray(ARG.ownedWear) ? ARG.ownedWear : [1, 100],
+        unlockPremium: ARG.unlockPremium !== false,
+        unlockAds: ARG.unlockAds !== false,
+        unlockDaily: ARG.unlockDaily !== false,
+        unlockRewards: ARG.unlockRewards !== false,
+        unlockBoosts: ARG.unlockBoosts !== false,
+        unlockOwned: ARG.unlockOwned !== false,
+        fields: (ARG.fields && typeof ARG.fields === 'object' && !Array.isArray(ARG.fields)) ? ARG.fields : {},
+        dryRun: ARG.dryRun === true,
+        onlyPaths: Array.isArray(ARG.onlyPaths) ? ARG.onlyPaths : null,
+        skipPaths: Array.isArray(ARG.skipPaths) ? ARG.skipPaths : null,
+        maxRecords: typeof ARG.maxRecords === 'number' && ARG.maxRecords > 0 ? ARG.maxRecords : 1000000,
+        changesMode: ARG.changesMode === 'none' ? 'none' : 'diff',
+        onlySuccessStatus: ARG.onlySuccessStatus !== false,
+        createMissing: ARG.createMissing !== false,
+        urlExclude: typeof ARG.urlExclude === 'string' ? ARG.urlExclude : null,
+        dumpFields: Array.isArray(ARG.dumpFields) ? ARG.dumpFields : ['plus','plus_platform','plus_trial_until','coins','ad_rewards_today','ad_views_today','last_daily_bonus_ms','last_memory_reward_ms','owned_themes','owned_icons','owned_toys','owned_wear','streak_shield_until','spa_until','sunrise_until','secrets_until','mute_until'],
+        identify: {
+            byCollectionName: (ARG.identify && ARG.identify.byCollectionName) || 'users',
+            byCollectionId: (ARG.identify && ARG.identify.byCollectionId) || '_pb_users_auth_',
+            byFields: (ARG.identify && Array.isArray(ARG.identify.byFields)) ? ARG.identify.byFields : ['id','email','plus']
         }
     };
 
-    var stringToBytes = function (str) {
-        var arr = new Uint8Array(str.length);
-        for (var i = 0; i < str.length; i++) arr[i] = str.charCodeAt(i) & 0xff;
-        return arr;
-    };
+    if (CFG.urlExclude) {
+        try { if (new RegExp(CFG.urlExclude).test($request.url)) { $done({}); return; } } catch (e) {}
+    }
+    if (CFG.onlySuccessStatus && $response.status && ($response.status < 200 || $response.status >= 300)) {
+        $done({});
+        return;
+    }
 
-    var repairMojibake = function (text) {
-        var s = safeString(text);
-        if (!s) return s;
-        if (!/[ÃÂÐÑØÙ]/.test(s)) return s;
-        try { return bytesToUtf8(stringToBytes(s)); } catch (e) { return s; }
-    };
+    var FUTURE = CFG.futureTs;
+    var NOW = Date.now();
+    var changes = [];
+    var recordsSeen = 0;
+    var recordsPatched = 0;
+    var lastPatchedRecord = null;
+    var logLines = [];
 
-    var decodeBody = function (body) {
-        if (body === null || body === undefined) return '';
-        if (typeof body === 'string') return CFG.repairMojibake ? repairMojibake(body) : body;
-        if (body instanceof Uint8Array) return bytesToUtf8(body);
-        if (body instanceof ArrayBuffer) return bytesToUtf8(new Uint8Array(body));
-        if (body && body.buffer instanceof ArrayBuffer && typeof body.byteLength === 'number') {
-            try { return bytesToUtf8(new Uint8Array(body.buffer, body.byteOffset || 0, body.byteLength)); } catch (e1) {}
-        }
-        var fb = safeString(body);
-        return CFG.repairMojibake ? repairMojibake(fb) : fb;
-    };
-
-    var reqBodyText = decodeBody(originalReqBody);
-    var resBodyText = hasResponse ? decodeBody(originalResBody) : null;
-
-    var getHeaderValue = function (headers, name) {
-        if (!headers) return '';
-        var target = name.toLowerCase();
-        for (var k in headers) if (Object.prototype.hasOwnProperty.call(headers, k)) {
-            if (safeString(k).toLowerCase() === target) return headers[k];
-        }
-        return '';
-    };
-
-    var getContentType = function (headers) {
-        return safeString(getHeaderValue(headers, 'Content-Type'));
-    };
-
-    var checkIgnored = function (headers, list) {
-        if (!list || !list.length || !headers) return false;
-        var ct = getContentType(headers).toLowerCase();
-        if (!ct) return false;
-        for (var i = 0; i < list.length; i++) {
-            var p = safeString(list[i]).toLowerCase();
-            if (p && ct.indexOf(p) === 0) return true;
-        }
+    function has(o, k) { return Object.prototype.hasOwnProperty.call(o, k); }
+    function pushChange(p, f, t) { changes.push({ path: p, from: f, to: t }); }
+    function shouldSkip(key) {
+        if (CFG.onlyPaths && CFG.onlyPaths.length > 0 && CFG.onlyPaths.indexOf(key) === -1) return true;
+        if (CFG.skipPaths && CFG.skipPaths.indexOf(key) !== -1) return true;
         return false;
-    };
+    }
 
-    var formatSize = function (bytes) {
-        if (bytes < 1024) return bytes + ' B';
-        if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
-        return (bytes / 1048576).toFixed(2) + ' MB';
-    };
+    function applyOp(target, key, op) {
+        if (shouldSkip(key)) return;
+        var exists = has(target, key);
+        var oldV = exists ? target[key] : undefined;
+        var isObjOp = op !== null && typeof op === 'object' && !Array.isArray(op) &&
+                      (has(op, 'mode') || has(op, 'value') || has(op, 'from') || has(op, 'to') || has(op, 'ms') || has(op, 'min') || has(op, 'max'));
 
-    var getMethodPrefix = function (m) {
-        var map = { GET: '[GET]', POST: '[POST]', PUT: '[PUT]', DELETE: '[DEL]', PATCH: '[PATCH]', HEAD: '[HEAD]', OPTIONS: '[OPT]', CONNECT: '[CON]' };
-        return map[m] || '[ANY]';
-    };
-
-    var getStatusPrefix = function (s) {
-        if (!s) return '';
-        var c = Math.floor(s / 100);
-        return c === 2 ? '[OK]' : c === 3 ? '[REDIR]' : c === 4 ? '[ERR]' : c === 5 ? '[FAIL]' : '[?]';
-    };
-
-    var formatUrlParts = function (rawUrl) {
-        var m = safeString(rawUrl).match(/^(https?):\/\/([^\/\?#]+)([^\?#]*)(\?[^#]*)?(#.*)?$/i);
-        if (!m) return '';
-        var parts = ['scheme=' + m[1].toLowerCase(), 'host=' + m[2], 'path=' + (m[3] || '/')];
-        if (m[4]) parts.push('query=' + m[4].substring(1));
-        if (m[5]) parts.push('hash=' + m[5].substring(1));
-        return parts.join(' ');
-    };
-
-    var stringifyValue = function (v) {
-        if (v === null) return 'null';
-        if (v === undefined) return 'undefined';
-        if (typeof v === 'string') return JSON.stringify(v);
-        if (typeof v === 'boolean' || typeof v === 'number') return String(v);
-        try {
-            var s = JSON.stringify(v);
-            if (s === undefined) return String(v);
-            return s.length > 200 ? s.substring(0, 200) + '…' : s;
-        } catch (e) { return '[unserializable]'; }
-    };
-
-    var premiumKeyRegex = /^(plus|is_?plus|has_?plus|premium|is_?premium|pro|is_?pro|subscriber|is_?subscriber|vip|is_?vip|plus_platform|plus_platform_id|plus_trial_until|plus_trial_end|plus_expires|plus_expires_at|plus_expire_at|last_plus_grant_ms|subscription_?until|sub_?until|subscription_?expires|entitlement|entitlements|owned_?\w+|ad_grants|ad_rewards_date|ad_rewards_today|ad_views_date|ad_views_today|wear_ad_views|paid|is_?paid|tier|plan|membership|purchase_date|purchased|receipt|receipts|product_?id|storefront)/i;
-
-    var setPremiumValue = function (lower, oldV) {
-        if (lower === 'plus' || lower === 'is_plus' || lower === 'has_plus' ||
-            lower === 'premium' || lower === 'is_premium' ||
-            lower === 'subscriber' || lower === 'is_subscriber' ||
-            lower === 'pro' || lower === 'is_pro' ||
-            lower === 'vip' || lower === 'is_vip' ||
-            lower === 'paid' || lower === 'is_paid') {
-            if (typeof oldV === 'boolean') return oldV === true ? { skip: true } : { value: true };
-            if (typeof oldV === 'number') return oldV === 1 ? { skip: true } : { value: 1 };
-            if (typeof oldV === 'string') {
-                if (oldV === 'true' || oldV === '1') return { skip: true };
-                return { value: 'true' };
-            }
-            if (oldV === null || oldV === undefined) return { value: true };
+        function setV(newV) {
+            if (exists && JSON.stringify(oldV) === JSON.stringify(newV)) return;
+            if (!exists && !CFG.createMissing) return;
+            pushChange(key, oldV, newV);
+            target[key] = newV;
         }
-        if (lower === 'plus_platform' || lower === 'plus_platform_id') {
-            if (typeof oldV === 'string' && oldV !== 'ios' && oldV !== 'apple' && oldV !== 'appstore') return { value: 'ios' };
-            if (oldV === null || oldV === '') return { value: 'ios' };
-        }
-        if (lower === 'plus_trial_until' || lower === 'plus_trial_end' ||
-            lower === 'plus_expires' || lower === 'plus_expires_at' || lower === 'plus_expire_at' ||
-            lower === 'subscription_until' || lower === 'sub_until' || lower === 'subscription_expires') {
-            var future = 9999999999999;
-            if (typeof oldV === 'number' && oldV < future) return { value: future };
-            if (oldV === null || oldV === 0) return { value: future };
-        }
-        if (lower === 'last_plus_grant_ms') {
-            if (typeof oldV === 'number' && oldV === 0) return { value: Date.now() };
-            if (oldV === null) return { value: Date.now() };
-        }
-        if (lower === 'ad_grants') {
-            if (oldV !== null) return { value: null };
-        }
-        if (lower === 'ad_rewards_today' || lower === 'ad_views_today') {
-            if (typeof oldV === 'number' && oldV !== 0) return { value: 0 };
-        }
-        if (lower === 'wear_ad_views') {
-            if (oldV !== null) return { value: null };
-        }
-        return null;
-    };
 
-    var applyChanges = function (target, changes, path) {
-        if (target === null || typeof target !== 'object') return;
-        if (Array.isArray(target)) {
-            for (var i = 0; i < target.length; i++) applyChanges(target[i], changes, path + '[' + i + ']');
+        if (!isObjOp) { setV(op); return; }
+
+        var mode = op.mode || 'set';
+        if (mode === 'keep') return;
+
+        if (mode === 'set') { if (has(op, 'value')) setV(op.value); return; }
+        if (mode === 'future') { if (exists && typeof oldV === 'number' && oldV >= FUTURE) return; setV(FUTURE); return; }
+        if (mode === 'now') { if (exists && typeof oldV === 'number' && oldV > 0) return; setV(NOW); return; }
+
+        if (mode === 'range') {
+            var from = typeof op.from === 'number' ? op.from : 1;
+            var to = typeof op.to === 'number' ? op.to : 100;
+            if (to < from) return;
+            if (exists && Array.isArray(oldV) && oldV.length === (to - from + 1) && oldV[0] === from && oldV[oldV.length - 1] === to) return;
+            var arr = [];
+            for (var i = from; i <= to; i++) arr.push(i);
+            setV(arr);
             return;
         }
-        for (var key in target) {
-            if (!Object.prototype.hasOwnProperty.call(target, key)) continue;
-            var lower = key.toLowerCase();
-            var p = path ? path + '.' + key : key;
-            var oldV = target[key];
-            var res = setPremiumValue(lower, oldV);
-            if (res && !res.skip) {
-                if (!CFG.dryRun) target[key] = res.value;
-                changes.push({ path: p, from: oldV, to: res.value });
-            }
-            if (target[key] !== null && typeof target[key] === 'object') {
-                applyChanges(target[key], changes, p);
+        if (mode === 'empty') { if (exists && Array.isArray(oldV) && oldV.length === 0) return; setV([]); return; }
+        if (mode === 'append') {
+            if (!has(op, 'value')) return;
+            var toAdd = Array.isArray(op.value) ? op.value : [op.value];
+            var cur = exists && Array.isArray(oldV) ? oldV.slice() : [];
+            var added = false;
+            for (var j = 0; j < toAdd.length; j++) if (cur.indexOf(toAdd[j]) === -1) { cur.push(toAdd[j]); added = true; }
+            if (!added && exists) return;
+            setV(cur);
+            return;
+        }
+        if (mode === 'min') { if (!has(op, 'value')) return; if (exists && typeof oldV === 'number' && oldV >= op.value) return; setV(op.value); return; }
+        if (mode === 'max') { if (!has(op, 'value')) return; if (exists && typeof oldV === 'number' && oldV <= op.value) return; setV(op.value); return; }
+        if (mode === 'if-null') { if (!has(op, 'value')) return; if (exists && oldV !== null) return; setV(op.value); return; }
+        if (mode === 'if-empty') {
+            if (!has(op, 'value')) return;
+            var isEmpty = !exists || oldV === null || oldV === undefined || oldV === '' ||
+                          (Array.isArray(oldV) && oldV.length === 0) ||
+                          (typeof oldV === 'object' && !Array.isArray(oldV) && Object.keys(oldV).length === 0);
+            if (!isEmpty) return;
+            setV(op.value);
+            return;
+        }
+        if (mode === 'if-absent') { if (!has(op, 'value')) return; if (exists) return; pushChange(key, undefined, op.value); target[key] = op.value; return; }
+        if (mode === 'invert') { if (!exists || typeof oldV !== 'boolean') return; setV(!oldV); return; }
+        if (mode === 'clamp') {
+            if (!exists || typeof oldV !== 'number') return;
+            var lo = typeof op.min === 'number' ? op.min : oldV;
+            var hi = typeof op.max === 'number' ? op.max : oldV;
+            var cl = Math.min(Math.max(oldV, lo), hi);
+            if (cl === oldV) return;
+            setV(cl);
+            return;
+        }
+        if (mode === 'relative') {
+            var ms = typeof op.ms === 'number' ? op.ms : 86400000;
+            setV(NOW + ms);
+            return;
+        }
+    }
+
+    var ops = {};
+    if (CFG.unlockPremium) {
+        ops.plus = { mode: 'set', value: true };
+        ops.plus_platform = { mode: 'set', value: 'ios' };
+        ops.plus_trial_until = { mode: 'future' };
+        ops.last_plus_grant_ms = { mode: 'now' };
+    }
+    if (CFG.unlockAds) {
+        ops.ad_rewards_today = { mode: 'max', value: 0 };
+        ops.ad_views_today = { mode: 'max', value: 0 };
+        ops.ad_rewards_date = { mode: 'set', value: '' };
+        ops.ad_views_date = { mode: 'set', value: '' };
+        ops.ad_grants = { mode: 'set', value: null };
+        ops.wear_ad_views = { mode: 'set', value: null };
+    }
+    if (CFG.unlockDaily) {
+        ops.last_daily_bonus_ms = { mode: 'max', value: 0 };
+        ops.last_daily_bonus_at = { mode: 'set', value: '' };
+    }
+    if (CFG.unlockRewards) {
+        ops.last_memory_reward_ms = { mode: 'max', value: 0 };
+        ops.last_memory_reward_at = { mode: 'set', value: '' };
+        ops.task_rewards_date = { mode: 'set', value: '' };
+        ops.task_rewards_ids = { mode: 'set', value: '' };
+    }
+    if (CFG.unlockBoosts) {
+        ops.streak_shield_until = { mode: 'future' };
+        ops.spa_until = { mode: 'future' };
+        ops.sunrise_until = { mode: 'future' };
+        ops.secrets_until = { mode: 'future' };
+        ops.mute_until = { mode: 'max', value: 0 };
+    }
+    if (CFG.unlockOwned) {
+        ops.owned_themes = { mode: 'range', from: CFG.ownedThemes[0], to: CFG.ownedThemes[1] };
+        ops.owned_icons = { mode: 'range', from: CFG.ownedIcons[0], to: CFG.ownedIcons[1] };
+        ops.owned_toys = { mode: 'range', from: CFG.ownedToys[0], to: CFG.ownedToys[1] };
+        ops.owned_wear = { mode: 'range', from: CFG.ownedWear[0], to: CFG.ownedWear[1] };
+        ops.owned_features = { mode: 'empty' };
+    }
+
+    for (var ak in ARG) {
+        if (!has(ARG, ak)) continue;
+        if (META.indexOf(ak) !== -1) continue;
+        if (ak.indexOf('.') !== -1) continue;
+        ops[ak] = ARG[ak];
+    }
+
+    for (var fk in CFG.fields) {
+        if (!has(CFG.fields, fk)) continue;
+        ops[fk] = CFG.fields[fk];
+    }
+
+    if (CFG.coins !== undefined && CFG.coins !== null && !has(ops, 'coins')) {
+        if (typeof CFG.coins === 'number') ops.coins = { mode: 'min', value: CFG.coins };
+        else if (typeof CFG.coins === 'object') ops.coins = CFG.coins;
+    }
+
+    var OPKEYS = [];
+    for (var ok2 in ops) if (has(ops, ok2)) OPKEYS.push(ok2);
+
+    function isUserRecord(t) {
+        if (!t || typeof t !== 'object') return false;
+        if (t.collectionName === CFG.identify.byCollectionName) return true;
+        if (t.collectionId === CFG.identify.byCollectionId) return true;
+        if (CFG.identify.byFields && CFG.identify.byFields.length) {
+            var all = true;
+            for (var i = 0; i < CFG.identify.byFields.length; i++) if (!has(t, CFG.identify.byFields[i])) { all = false; break; }
+            if (all) return true;
+        }
+        return false;
+    }
+
+    function patchRecord(t) {
+        for (var i = 0; i < OPKEYS.length; i++) {
+            var k = OPKEYS[i];
+            try { applyOp(t, k, ops[k]); }
+            catch (e) { if (CFG.debug) logLines.push('| op error ' + k + ': ' + e); }
+        }
+    }
+
+    function walk(t) {
+        if (!t || typeof t !== 'object') return;
+        if (Array.isArray(t)) { for (var i = 0; i < t.length; i++) walk(t[i]); return; }
+        if (isUserRecord(t)) {
+            recordsSeen++;
+            if (recordsPatched < CFG.maxRecords) {
+                patchRecord(t);
+                recordsPatched++;
+                lastPatchedRecord = t;
             }
         }
-    };
+        for (var k in t) {
+            if (!has(t, k)) continue;
+            if (t[k] && typeof t[k] === 'object') walk(t[k]);
+        }
+    }
 
-    var collectPremiumFields = function (obj) {
-        var out = [];
-        var seen = [];
-        var walk = function (o, path) {
-            if (!o || typeof o !== 'object') return;
-            for (var i = 0; i < seen.length; i++) if (seen[i] === o) return;
-            seen.push(o);
-            for (var k in o) {
-                if (!Object.prototype.hasOwnProperty.call(o, k)) continue;
-                var p = path ? path + '.' + k : k;
-                if (premiumKeyRegex.test(k)) out.push(p + ' = ' + stringifyValue(o[k]));
-                if (o[k] && typeof o[k] === 'object') walk(o[k], p);
-            }
-        };
-        walk(obj, '');
-        return out;
-    };
-
-    var counter = '';
-    if (CFG.counter) {
+    var raw = $response.body;
+    var text = '';
+    if (typeof raw === 'string') text = raw;
+    else {
         try {
-            var c = $persistentStore.read('spy_counter');
-            c = (c && parseInt(c, 10)) ? parseInt(c, 10) + 1 : 1;
-            $persistentStore.write('spy_counter', c.toString());
-            counter = ' #' + c;
-        } catch (e) {}
-    }
-
-    var lines = [];
-    var timeStr = CFG.time ? ' [' + new Date().toISOString() + ']' : '';
-    var methodPrefix = CFG.color ? getMethodPrefix(method) + ' ' : '';
-    var statusPrefix = hasResponse && CFG.color ? ' ' + getStatusPrefix(resStatus) : '';
-
-    lines.push('+---' + counter + ' [Spylog] ' + methodPrefix + method + ' ' + url + statusPrefix + timeStr);
-    lines.push(hasResponse ? ('| [REQ/RES] ЗАПРОС И ОТВЕТ (статус: ' + resStatus + ')') : '| [REQ] ИСХОДЯЩИЙ ЗАПРОС');
-
-    if (CFG.showUrlParts) {
-        var up = formatUrlParts(url);
-        if (up) lines.push('| URL: ' + up);
-    }
-
-    if (CFG.headers && resHeaders) {
-        var hp = [];
-        for (var hk in resHeaders) if (Object.prototype.hasOwnProperty.call(resHeaders, hk)) hp.push(hk + ': ' + safeString(resHeaders[hk]));
-        if (hp.length) lines.push('| < Заголовки ответа: {' + hp.join('; ') + '}');
-    }
-
-    var ct = hasResponse ? getContentType(resHeaders) : '';
-    if (CFG.contentType && ct) lines.push('| TYPE: ' + ct);
-    if (CFG.size) {
-        lines.push('| SIZE (Req): ' + formatSize(reqBodyText.length) +
-                   '  (Res): ' + formatSize((resBodyText || '').length) +
-                   (resBodyText && reqBodyText ? '  Δ: ' + (resBodyText.length - reqBodyText.length) : ''));
-    }
-
-    lines.push('| > Body: ' + (reqBodyText ? (function () {
-        var t = reqBodyText;
-        if (CFG.maxPrintLength > 0 && t.length > CFG.maxPrintLength) t = t.substring(0, CFG.maxPrintLength) + '…';
-        return t;
-    })() : ''));
-
-    lines.push('|');
-
-    var modifications = [];
-    var finalResBody = originalResBody;
-    var parsedOk = false;
-    var obj = null;
-    var parseError = '';
-
-    var statusAllowed = !CFG.onlySuccessStatus || !resStatus || (resStatus >= 200 && resStatus < 300);
-
-    if (hasResponse && resBodyText && statusAllowed && !checkIgnored(resHeaders, CFG.ignoreTypes)) {
-        try {
-            obj = JSON.parse(resBodyText);
-            parsedOk = true;
-        } catch (e) {
-            try {
-                obj = JSON.parse(resBodyText.replace(/^[0-9]+/, ''));
-                parsedOk = true;
-            } catch (e2) {
-                parseError = e2.message || String(e2);
+            var u8;
+            if (raw instanceof Uint8Array) u8 = raw;
+            else if (raw instanceof ArrayBuffer) u8 = new Uint8Array(raw);
+            else if (raw && raw.buffer instanceof ArrayBuffer) u8 = new Uint8Array(raw.buffer, raw.byteOffset || 0, raw.byteLength);
+            if (u8) {
+                try { text = new TextDecoder('utf-8').decode(u8); }
+                catch (e) {
+                    var bin = '';
+                    for (var bi = 0; bi < u8.length; bi++) bin += String.fromCharCode(u8[bi] & 0xff);
+                    text = decodeURIComponent(escape(bin));
+                }
             }
-        }
+        } catch (e) { $done({}); return; }
     }
 
-    if (parsedOk && obj && typeof obj === 'object') {
-        applyChanges(obj, modifications, '');
-        if (!CFG.dryRun && modifications.length > 0) {
-            try {
-                var newBody = JSON.stringify(obj);
-                finalResBody = newBody;
-            } catch (e) {
-                lines.push('| ⚠ serialize error: ' + (e.message || e));
+    if (!text) { $done({}); return; }
+
+    text = text.replace(/^\uFEFF/, '').replace(/^\s+/, '');
+    text = text.replace(/^\)\]\}',?\s*/, '').replace(/^while\s*\(\s*1\s*\)\s*;?\s*/, '');
+
+    var obj;
+    try { obj = JSON.parse(text); }
+    catch (e) {
+        try { obj = JSON.parse(text.replace(/^[0-9]+\s*/, '')); }
+        catch (e2) {
+            if (CFG.debug) {
+                var ct = ($response.headers && ($response.headers['Content-Type'] || $response.headers['content-type'])) || '?';
+                console.log('+--- Togetherly\n| ' + $request.method + ' ' + $request.url + '\n| non-json type=' + ct + ' len=' + text.length + '\n| preview: ' + text.substring(0, 200) + '\n+---');
             }
-        }
-    }
-
-    if (CFG.showChanges) {
-        if (!hasResponse) {
-            lines.push('| ✏ Изменения: (нет $response)');
-        } else if (!statusAllowed) {
-            lines.push('| ✏ Изменения: статус ' + resStatus + ' не в разрешённом диапазоне');
-        } else if (!resBodyText) {
-            lines.push('| ✏ Изменения: пустое тело');
-        } else if (!parsedOk) {
-            lines.push('| ✏ Изменения: тело не JSON' + (parseError ? ' (' + parseError + ')' : ''));
-        } else if (modifications.length === 0) {
-            lines.push('| ✏ Изменения: 0 (все premium-поля уже в нужном состоянии или не найдены)');
-        } else {
-            lines.push('| ✏ Изменено полей: ' + modifications.length + (CFG.dryRun ? ' (dryRun)' : ''));
-            var maxLog = Math.min(modifications.length, CFG.maxChangesLog);
-            for (var mi = 0; mi < maxLog; mi++) {
-                var ch = modifications[mi];
-                lines.push('|   ' + ch.path + ': ' + stringifyValue(ch.from) + ' → ' + stringifyValue(ch.to));
-            }
-            if (modifications.length > maxLog) lines.push('|   ... ещё ' + (modifications.length - maxLog));
-        }
-    }
-
-    if (hasResponse && CFG.showPremiumSubset && parsedOk) {
-        lines.push('|');
-        try {
-            var subset = collectPremiumFields(obj);
-            if (subset.length === 0) {
-                lines.push('| < Premium-поля после правок: (не найдено)');
-            } else {
-                lines.push('| < Premium-поля после правок (' + subset.length + '):');
-                for (var si = 0; si < subset.length; si++) lines.push('|   ' + subset[si]);
-            }
-        } catch (e) {
-            lines.push('| < Premium-подмножество: ошибка ' + (e.message || e));
-        }
-    }
-
-    if (hasResponse && CFG.showPremiumSubset && parsedOk === false) {
-        var preview = resBodyText || '';
-        if (CFG.maxPrintLength > 0 && preview.length > CFG.maxPrintLength) preview = preview.substring(0, CFG.maxPrintLength) + '…';
-        lines.push('| < Body: ' + preview);
-    }
-
-    lines.push('| ⏱ ' + (Date.now() - t0) + ' ms');
-    lines.push('+---');
-
-    var finalLog = lines.join('\n');
-    if (CFG.maxLogChars > 0 && finalLog.length > CFG.maxLogChars) {
-        finalLog = finalLog.substring(0, CFG.maxLogChars) + '\n| ... (лог усечён, было ' + finalLog.length + ' символов)\n+---';
-    }
-    console.log(finalLog);
-
-    if (hasResponse) {
-        if (modifications.length > 0 && !CFG.dryRun) {
-            $done({ body: finalResBody });
-        } else {
             $done({});
+            return;
         }
+    }
+
+    if (!obj || typeof obj !== 'object') { $done({}); return; }
+
+    try { walk(obj); } catch (e) { if (CFG.debug) logLines.push('| walk error: ' + e); }
+
+    if (CFG.debug) {
+        function dumpValue(v) {
+            if (v === null) return 'null';
+            if (v === undefined) return 'undefined';
+            if (Array.isArray(v)) {
+                if (v.length === 0) return '[]';
+                if (v.length <= 5) return JSON.stringify(v);
+                return '[' + v.length + ': ' + JSON.stringify(v.slice(0, 3)) + '…]';
+            }
+            if (typeof v === 'number') {
+                if (v === FUTURE) return '∞';
+                if (v > 1e12 && v < 1e13) {
+                    try { return v + ' (' + new Date(v).toISOString().replace('T', ' ').substring(0, 19) + ')'; }
+                    catch (e) { return String(v); }
+                }
+                return String(v);
+            }
+            if (typeof v === 'object') {
+                try { var s = JSON.stringify(v); return s.length > 100 ? s.substring(0, 100) + '…' : s; }
+                catch (e) { return '[obj]'; }
+            }
+            var str = String(v);
+            return str.length > 100 ? str.substring(0, 100) + '…' : str;
+        }
+
+        var lines = [];
+        lines.push('+--- Togetherly');
+        lines.push('| ' + $request.method + ' ' + $request.url);
+        lines.push('| status=' + $response.status + '  records=' + recordsPatched + '/' + recordsSeen + '  changes=' + changes.length + '  time=' + (Date.now() - T0) + 'ms' + (CFG.dryRun ? '  [dry-run]' : ''));
+
+        if (CFG.changesMode !== 'none') {
+            if (changes.length === 0) {
+                lines.push('| (no changes)');
+            } else {
+                var maxLog = Math.min(changes.length, 300);
+                for (var ci = 0; ci < maxLog; ci++) {
+                    var ch = changes[ci];
+                    lines.push('|   ' + ch.path + ': ' + dumpValue(ch.from) + ' → ' + dumpValue(ch.to));
+                }
+                if (changes.length > maxLog) lines.push('|   ... +' + (changes.length - maxLog) + ' more');
+            }
+        }
+
+        if (lastPatchedRecord && CFG.dumpFields.length > 0) {
+            lines.push('| SNAPSHOT:');
+            for (var di = 0; di < CFG.dumpFields.length; di++) {
+                var fn = CFG.dumpFields[di];
+                if (!has(lastPatchedRecord, fn)) continue;
+                lines.push('|   ' + fn + ' = ' + dumpValue(lastPatchedRecord[fn]));
+            }
+        }
+
+        lines.push('+---');
+        var logStr = lines.join('\n');
+        if (CFG.logMax > 0 && logStr.length > CFG.logMax) logStr = logStr.substring(0, CFG.logMax) + '\n| ...truncated\n+---';
+        console.log(logStr);
+    }
+
+    if (changes.length > 0 && !CFG.dryRun) {
+        try { $done({ body: JSON.stringify(obj) }); }
+        catch (e) { $done({}); }
     } else {
         $done({});
     }
