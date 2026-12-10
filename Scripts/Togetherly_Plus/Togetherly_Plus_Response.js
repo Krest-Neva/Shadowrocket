@@ -3,7 +3,7 @@
 
     var T0 = Date.now();
     var ARG = {}; try { if (typeof $argument !== 'undefined' && $argument) ARG = JSON.parse($argument); } catch (e) {}
-    var META = ['debug','logMax','maxLogBytes','futureTs','coins','ownedThemes','ownedIcons','ownedToys','ownedWear','unlockPremium','unlockAds','unlockDaily','unlockRewards','unlockBoosts','unlockOwned','fields','identify','dryRun','onlyPaths','skipPaths','maxRecords','changesMode','onlySuccessStatus','onlyIfResponseStatus','createMissing','dumpFields','urlExclude','onlyForUrls','skipIfBodyContains','persistCoins','persistKey','persistVersion','onlyUserIds','skipUserIds','autoDetect','notifyOnFirst','notifyTitle','notifyBody','notifyOnlyChanges'];
+    var META = ['debug','logMax','maxLogBytes','futureTs','coins','ownedThemes','ownedIcons','ownedToys','ownedWear','unlockPremium','unlockAds','unlockDaily','unlockRewards','unlockBoosts','unlockOwned','fields','identify','dryRun','onlyPaths','skipPaths','maxRecords','changesMode','onlySuccessStatus','onlyIfResponseStatus','createMissing','dumpFields','urlExclude','onlyForUrls','skipIfBodyContains','persistCoins','persistKey','persistVersion','onlyUserIds','skipUserIds','autoDetect','notifyOnFirst','notifyTitle','notifyBody','notifyOnlyChanges','notifyOnFail','forceTheme','blockRealtime','autoUnlockCatalogs','catalogPaths','catalogFields','catalogZeroPrice','minGrant','grantPaths'];
 
     var CFG = {
         debug: ARG.debug === true,
@@ -35,14 +35,23 @@
         skipIfBodyContains: Array.isArray(ARG.skipIfBodyContains) ? ARG.skipIfBodyContains : null,
         persistCoins: ARG.persistCoins !== false,
         persistKey: typeof ARG.persistKey === 'string' ? ARG.persistKey : 'tl_coins',
-        persistVersion: typeof ARG.persistVersion === 'string' ? ARG.persistVersion : 'v1',
+        persistVersion: typeof ARG.persistVersion === 'string' ? ARG.persistVersion : 'auto',
         onlyUserIds: Array.isArray(ARG.onlyUserIds) ? ARG.onlyUserIds : null,
         skipUserIds: Array.isArray(ARG.skipUserIds) ? ARG.skipUserIds : null,
         autoDetect: ARG.autoDetect !== false,
         notifyOnFirst: ARG.notifyOnFirst === true,
+        notifyOnFail: ARG.notifyOnFail === true,
         notifyTitle: typeof ARG.notifyTitle === 'string' ? ARG.notifyTitle : 'Togetherly+',
         notifyBody: typeof ARG.notifyBody === 'string' ? ARG.notifyBody : 'Активирован',
         notifyOnlyChanges: ARG.notifyOnlyChanges !== false,
+        forceTheme: (ARG.forceTheme === 'dark' || ARG.forceTheme === 'light') ? ARG.forceTheme : null,
+        blockRealtime: ARG.blockRealtime === true,
+        autoUnlockCatalogs: ARG.autoUnlockCatalogs !== false,
+        catalogPaths: Array.isArray(ARG.catalogPaths) ? ARG.catalogPaths : ['themes','icons','toys','wear','features','badges','wishes','categories','shop'],
+        catalogFields: (ARG.catalogFields && typeof ARG.catalogFields === 'object' && !Array.isArray(ARG.catalogFields)) ? ARG.catalogFields : { owned: true, premium: false, unlocked: true, available: true, requires_plus: false, free: true, is_premium: false, is_locked: false },
+        catalogZeroPrice: ARG.catalogZeroPrice !== false,
+        minGrant: typeof ARG.minGrant === 'number' ? ARG.minGrant : null,
+        grantPaths: Array.isArray(ARG.grantPaths) ? ARG.grantPaths : ['app-time','daily-bonus','ad-reward','memory-reward','bonus','reward'],
         dumpFields: Array.isArray(ARG.dumpFields) ? ARG.dumpFields : ['plus','coins','ad_rewards_today','ad_views_today','last_daily_bonus_ms','last_memory_reward_ms','owned_themes','owned_icons','owned_toys','owned_wear','streak_shield_until','spa_until','sunrise_until','secrets_until'],
         identify: {
             byCollectionName: (ARG.identify && ARG.identify.byCollectionName) || 'users',
@@ -68,15 +77,24 @@
     }
 
     try {
-        var vKey = CFG.persistKey + '_v';
-        var vCur = $persistentStore.read(vKey) || '';
-        if (vCur !== CFG.persistVersion) {
-            $persistentStore.write(CFG.persistVersion, vKey);
-            $persistentStore.write('0', CFG.persistKey);
+        if (CFG.persistVersion !== 'auto') {
+            var vKey = CFG.persistKey + '_v';
+            var vCur = $persistentStore.read(vKey) || '';
+            if (vCur !== CFG.persistVersion) {
+                $persistentStore.write(CFG.persistVersion, vKey);
+                $persistentStore.write('0', CFG.persistKey);
+            }
         }
     } catch (e) {}
 
-    var FUTURE = CFG.futureTs, NOW = Date.now(), changes = [], recordsSeen = 0, recordsPatched = 0, lastPatchedRecord = null, logLines = [];
+    var realtimeBlocked = false;
+    if (CFG.blockRealtime && /\/api\/realtime(\?|$)/i.test($request.url)) {
+        realtimeBlocked = true;
+        if (CFG.debug) { console.log('+--- Togetherly (response)\n| '+$request.method+' '+$request.url+'\n| realtime blocked\n+---'); }
+        try { $done({ body: '' }); return; } catch (e) { $done({}); return; }
+    }
+
+    var FUTURE = CFG.futureTs, NOW = Date.now(), changes = [], recordsSeen = 0, recordsPatched = 0, catalogItems = 0, catalogMatched = false, grantsPatched = 0, lastPatchedRecord = null, rawCoinsBefore = null, logLines = [];
 
     function has(o,k){return Object.prototype.hasOwnProperty.call(o,k);}
     function pushChange(p,f,t){changes.push({path:p,from:f,to:t});}
@@ -104,6 +122,7 @@
         var m=op.mode||'set';
         if(m==='keep')return;
         if(m==='set'){if(has(op,'value'))setV(op.value);return;}
+        if(m==='inject'){if(!has(op,'value'))return;if(exists&&JSON.stringify(oldV)===JSON.stringify(op.value))return;pushChange(k,oldV,op.value);t[k]=op.value;return;}
         if(m==='future'){if(exists&&typeof oldV==='number'&&oldV>=FUTURE)return;setV(FUTURE);return;}
         if(m==='now'){if(exists&&typeof oldV==='number'&&oldV>0)return;setV(NOW);return;}
         if(m==='range'){var f=typeof op.from==='number'?op.from:1,to=typeof op.to==='number'?op.to:100;if(to<f)return;if(exists&&Array.isArray(oldV)&&oldV.length===(to-f+1)&&oldV[0]===f&&oldV[oldV.length-1]===to)return;var a=[];for(var i=f;i<=to;i++)a.push(i);setV(a);return;}
@@ -128,6 +147,7 @@
     if(CFG.unlockRewards){ops.last_memory_reward_ms={mode:'max',value:0};ops.last_memory_reward_at={mode:'set',value:''};ops.task_rewards_date={mode:'set',value:''};ops.task_rewards_ids={mode:'set',value:''};}
     if(CFG.unlockBoosts){ops.streak_shield_until={mode:'future'};ops.spa_until={mode:'future'};ops.sunrise_until={mode:'future'};ops.secrets_until={mode:'future'};ops.mute_until={mode:'max',value:0};}
     if(CFG.unlockOwned){ops.owned_themes={mode:'range',from:CFG.ownedThemes[0],to:CFG.ownedThemes[1]};ops.owned_icons={mode:'range',from:CFG.ownedIcons[0],to:CFG.ownedIcons[1]};ops.owned_toys={mode:'range',from:CFG.ownedToys[0],to:CFG.ownedToys[1]};ops.owned_wear={mode:'range',from:CFG.ownedWear[0],to:CFG.ownedWear[1]};ops.owned_features={mode:'empty'};}
+    if(CFG.forceTheme){ops.theme_mode={mode:'set',value:CFG.forceTheme};}
 
     for(var ak in ARG){if(!has(ARG,ak))continue;if(META.indexOf(ak)!==-1)continue;if(ak.indexOf('.')!==-1)continue;ops[ak]=ARG[ak];}
     for(var fk in CFG.fields){if(!has(CFG.fields,fk))continue;ops[fk]=CFG.fields[fk];}
@@ -140,12 +160,29 @@
     function isUserRecord(t){if(!t||typeof t!=='object')return false;if(t.collectionName===CFG.identify.byCollectionName)return true;if(t.collectionId===CFG.identify.byCollectionId)return true;if(CFG.identify.byFields&&CFG.identify.byFields.length){var all=true;for(var i=0;i<CFG.identify.byFields.length;i++)if(!has(t,CFG.identify.byFields[i])){all=false;break;}if(all)return true;}return false;}
     function patchRecord(t){
         if(!userIdMatches(t))return;
+        if(has(t,'coins') && typeof t.coins==='number'){ if(rawCoinsBefore===null) rawCoinsBefore = t.coins; }
         for(var i=0;i<OPKEYS.length;i++){var k=OPKEYS[i];try{applyOp(t,k,ops[k]);}catch(e){if(CFG.debug)logLines.push('| op error '+k+': '+e);}}
         if(CFG.autoDetect){
             for(var kk in t){if(!has(t,kk))continue;if(shouldSkip(kk))continue;if(has(ops,kk))continue;var ad=autoDetectOp(kk);if(ad){try{applyOp(t,kk,ad);}catch(e){}}}
         }
     }
     function walk(t){if(!t||typeof t!=='object')return;if(Array.isArray(t)){for(var i=0;i<t.length;i++)walk(t[i]);return;}if(isUserRecord(t)){recordsSeen++;if(recordsPatched<CFG.maxRecords){patchRecord(t);recordsPatched++;lastPatchedRecord=t;}}for(var k in t){if(!has(t,k))continue;if(t[k]&&typeof t[k]==='object')walk(t[k]);}}
+
+    function catalogPathMatch(url) {
+        if (!CFG.autoUnlockCatalogs) return false;
+        var pathList = CFG.catalogPaths.join('|');
+        var re = new RegExp('/api/collections/(' + pathList + ')/records(/|\\?|$)', 'i');
+        return re.test(url);
+    }
+
+    function grantPathMatch(url) {
+        if (CFG.minGrant === null) return false;
+        var pathList = CFG.grantPaths.map(function(s){return s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');}).join('|');
+        var re = new RegExp('/api/(?:user|collections/users)/[^/]*(' + pathList + ')(/|\\?|$)', 'i');
+        if (re.test(url)) return true;
+        var re2 = new RegExp('/api/(?:user|collections/users)/.*(' + pathList + ').*', 'i');
+        return re2.test(url);
+    }
 
     var raw=$response.body,text='';
     if(typeof raw==='string')text=raw;
@@ -160,15 +197,78 @@
         $done({});return;}}
     if(!obj||typeof obj!=='object'){$done({});return;}
 
-    try{walk(obj);}catch(e){if(CFG.debug)logLines.push('| walk error: '+e);}
+    if (catalogPathMatch($request.url)) {
+        catalogMatched = true;
+        var itemsArr = Array.isArray(obj.items) ? obj.items : (Array.isArray(obj) ? obj : null);
+        if (itemsArr) {
+            for (var ii = 0; ii < itemsArr.length && ii < CFG.maxRecords; ii++) {
+                var it = itemsArr[ii];
+                if (!it || typeof it !== 'object') continue;
+                catalogItems++;
+                for (var cfk in CFG.catalogFields) {
+                    if (!has(CFG.catalogFields, cfk)) continue;
+                    if (shouldSkip(cfk)) continue;
+                    if (!has(it, cfk) && !CFG.createMissing) continue;
+                    if (it[cfk] !== CFG.catalogFields[cfk]) {
+                        pushChange('items['+ii+'].'+cfk, it[cfk], CFG.catalogFields[cfk]);
+                        it[cfk] = CFG.catalogFields[cfk];
+                    }
+                }
+                if (CFG.catalogZeroPrice) {
+                    for (var pk in it) {
+                        if (!has(it, pk)) continue;
+                        if (shouldSkip(pk)) continue;
+                        if (/^(price|cost)(_|$)/i.test(pk) && typeof it[pk] === 'number' && it[pk] > 0) {
+                            pushChange('items['+ii+'].'+pk, it[pk], 0);
+                            it[pk] = 0;
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        try{walk(obj);}catch(e){if(CFG.debug)logLines.push('| walk error: '+e);}
+    }
+
+    if (grantPathMatch($request.url)) {
+        if (typeof obj.granted === 'number' && obj.granted < CFG.minGrant) {
+            pushChange('granted', obj.granted, CFG.minGrant);
+            obj.granted = CFG.minGrant;
+            grantsPatched++;
+        }
+        if (typeof obj.coins === 'number') {
+            var storedG = 0; try { storedG = parseInt($persistentStore.read(CFG.persistKey)||'0',10)||0; } catch (e) {}
+            var tgtG = Math.max(storedG, typeof CFG.coins==='number'?CFG.coins:0);
+            if (tgtG > 0 && obj.coins < tgtG) {
+                pushChange('coins', obj.coins, tgtG);
+                obj.coins = tgtG;
+                grantsPatched++;
+            }
+        }
+    }
 
     if(lastPatchedRecord&&CFG.persistCoins&&has(ops,'coins')&&has(lastPatchedRecord,'coins')&&typeof lastPatchedRecord.coins==='number'){
         try{$persistentStore.write(String(lastPatchedRecord.coins),CFG.persistKey);}catch(e){}
     }
 
+    if(CFG.notifyOnFail && rawCoinsBefore !== null && has(ops,'coins')){
+        var stored2=0;try{stored2=parseInt($persistentStore.read(CFG.persistKey)||'0',10)||0;}catch(e){}
+        var targetCoins = Math.max(stored2, (typeof CFG.coins==='number'?CFG.coins:0));
+        if(rawCoinsBefore < targetCoins){
+            try{
+                var nfKey='tl_coins_fail_notified';
+                var lastNotif = parseInt($persistentStore.read(nfKey)||'0',10)||0;
+                if(Date.now()-lastNotif > 60000){
+                    $persistentStore.write(String(Date.now()), nfKey);
+                    $notification.post('Togetherly+', 'coins не записались', 'Сервер отдал '+rawCoinsBefore+', нужно '+targetCoins);
+                }
+            }catch(e){}
+        }
+    }
+
     if(CFG.notifyOnFirst&&changes.length>0&&(!CFG.notifyOnlyChanges||changes.length>0)){
         try{
-            var nKey=CFG.persistKey+'_notified_'+CFG.persistVersion;
+            var nKey=CFG.persistKey+'_notified_'+(CFG.persistVersion==='auto'?'auto':CFG.persistVersion);
             if(!$persistentStore.read(nKey)){
                 $persistentStore.write('1',nKey);
                 $notification.post(CFG.notifyTitle,CFG.notifyBody,'Изменений: '+changes.length);
@@ -177,11 +277,12 @@
     }
 
     if(CFG.debug){
-        function dv(v){if(v===null)return'null';if(v===undefined)return'undefined';if(Array.isArray(v)){if(v.length===0)return'[]';if(v.length>10)return'['+v.length+': '+JSON.stringify(v.slice(0,3))+'…'+JSON.stringify(v.slice(-1))+']';return JSON.stringify(v);}if(typeof v==='number'){if(v===FUTURE)return'∞';if(v>1e12&&v<1e13){try{return v+' ('+new Date(v).toISOString().replace('T',' ').substring(0,19)+')';}catch(e){return String(v);}}return String(v);}if(typeof v==='object'){try{var s=JSON.stringify(v);return s.length>100?s.substring(0,100)+'…':s;}catch(e){return'[obj]';}}var str=String(v);return str.length>100?str.substring(0,100)+'…':str;}
-        var lines=[];lines.push('+--- Togetherly (response)');lines.push('| '+$request.method+' '+$request.url);lines.push('| status='+$response.status+'  records='+recordsPatched+'/'+recordsSeen+'  changes='+changes.length+'  time='+(Date.now()-T0)+'ms'+(CFG.dryRun?'  [dry-run]':''));
+        function dv(v){if(v===null)return'null';if(v===undefined)return'undefined';if(Array.isArray(v)){if(v.length===0)return'[]';if(v.length>10)return'['+v.length+': '+JSON.stringify(v.slice(0,3))+'…]';return JSON.stringify(v);}if(typeof v==='number'){if(v===FUTURE)return'∞';if(v>1e12&&v<1e13){try{return v+' ('+new Date(v).toISOString().replace('T',' ').substring(0,19)+')';}catch(e){return String(v);}}return String(v);}if(typeof v==='object'){try{var s=JSON.stringify(v);return s.length>100?s.substring(0,100)+'…':s;}catch(e){return'[obj]';}}var str=String(v);return str.length>100?str.substring(0,100)+'…':str;}
+        var lines=[];lines.push('+--- Togetherly (response)');lines.push('| '+$request.method+' '+$request.url);lines.push('| status='+$response.status+'  user='+recordsPatched+'/'+recordsSeen+'  catalog='+(catalogMatched?catalogItems:'-')+'  grants='+grantsPatched+'  changes='+changes.length+'  time='+(Date.now()-T0)+'ms'+(CFG.dryRun?'  [dry-run]':''));
         if(CFG.changesMode!=='none'){if(changes.length===0)lines.push('| (no changes)');else{var ml=Math.min(changes.length,300);for(var ci=0;ci<ml;ci++){var ch=changes[ci];lines.push('|   '+ch.path+': '+dv(ch.from)+' → '+dv(ch.to));}if(changes.length>ml)lines.push('|   ... +'+(changes.length-ml)+' more');}}
         if(lastPatchedRecord&&CFG.dumpFields.length>0){lines.push('| SNAPSHOT:');for(var di=0;di<CFG.dumpFields.length;di++){var fn=CFG.dumpFields[di];if(!has(lastPatchedRecord,fn))continue;lines.push('|   '+fn+' = '+dv(lastPatchedRecord[fn]));}}
         if(CFG.persistCoins){var ps='0';try{ps=$persistentStore.read(CFG.persistKey)||'0';}catch(e){}lines.push('| persist['+CFG.persistKey+'] = '+ps+'  ver='+CFG.persistVersion);}
+        if(rawCoinsBefore !== null) lines.push('| rawCoins (до патча) = '+rawCoinsBefore);
         lines.push('+---');var ls=lines.join('\n');
         if(CFG.maxLogBytes>0&&ls.length>CFG.maxLogBytes)ls=ls.substring(0,CFG.maxLogBytes)+'\n| ...truncated (bytes)\n+---';
         if(CFG.logMax>0&&ls.length>CFG.logMax)ls=ls.substring(0,CFG.logMax)+'\n| ...truncated\n+---';
