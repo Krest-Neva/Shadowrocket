@@ -1,6 +1,6 @@
 (function () {
     var ARG = {}; try { if (typeof $argument !== 'undefined' && $argument) ARG = JSON.parse($argument); } catch (e) {}
-    var META = ['debug','logMax','maxLogBytes','futureTs','coins','ownedThemes','ownedIcons','ownedToys','ownedWear','unlockPremium','unlockAds','unlockDaily','unlockRewards','unlockBoosts','unlockOwned','fields','dryRun','onlyPaths','skipPaths','changesMode','createMissing','persistCoins','persistKey','persistVersion','urlExclude','maxRecords','onlyUserIds','skipUserIds','autoDetect','onlyIfRequestMethod','onlyForUrls','skipIfBodyContains'];
+    var META = ['debug','logMax','maxLogBytes','futureTs','coins','ownedThemes','ownedIcons','ownedToys','ownedWear','unlockPremium','unlockAds','unlockDaily','unlockRewards','unlockBoosts','unlockOwned','fields','dryRun','onlyPaths','skipPaths','changesMode','createMissing','persistCoins','persistKey','persistVersion','urlExclude','maxRecords','onlyUserIds','skipUserIds','autoDetect','onlyIfRequestMethod','onlyForUrls','skipIfBodyContains','injectOwned','injectEnabled','noInjectIfBodyKeys'];
 
     var CFG = {
         debug: ARG.debug === true,
@@ -23,24 +23,27 @@
         onlyPaths: Array.isArray(ARG.onlyPaths) ? ARG.onlyPaths : null,
         skipPaths: Array.isArray(ARG.skipPaths) ? ARG.skipPaths : null,
         changesMode: ARG.changesMode === 'none' ? 'none' : 'diff',
-        createMissing: ARG.createMissing === true,
+        createMissing: ARG.createMissing !== false,
         persistCoins: ARG.persistCoins !== false,
         persistKey: typeof ARG.persistKey === 'string' ? ARG.persistKey : 'tl_coins',
-        persistVersion: typeof ARG.persistVersion === 'string' ? ARG.persistVersion : 'v1',
+        persistVersion: typeof ARG.persistVersion === 'string' ? ARG.persistVersion : 'v2',
         urlExclude: typeof ARG.urlExclude === 'string' ? ARG.urlExclude : null,
         onlyForUrls: Array.isArray(ARG.onlyForUrls) ? ARG.onlyForUrls : null,
-        onlyIfRequestMethod: Array.isArray(ARG.onlyIfRequestMethod) ? ARG.onlyIfRequestMethod.map(function(m){return String(m).toUpperCase();}) : null,
+        onlyIfRequestMethod: Array.isArray(ARG.onlyIfRequestMethod) ? ARG.onlyIfRequestMethod.map(function(m){return String(m).toUpperCase();}) : ['PATCH','POST','PUT'],
         skipIfBodyContains: Array.isArray(ARG.skipIfBodyContains) ? ARG.skipIfBodyContains : null,
         maxRecords: typeof ARG.maxRecords === 'number' && ARG.maxRecords > 0 ? ARG.maxRecords : 1000000,
         onlyUserIds: Array.isArray(ARG.onlyUserIds) ? ARG.onlyUserIds : null,
         skipUserIds: Array.isArray(ARG.skipUserIds) ? ARG.skipUserIds : null,
-        autoDetect: ARG.autoDetect !== false
+        autoDetect: ARG.autoDetect !== false,
+        injectOwned: ARG.injectOwned === true,
+        injectEnabled: ARG.injectEnabled !== false,
+        noInjectIfBodyKeys: Array.isArray(ARG.noInjectIfBodyKeys) ? ARG.noInjectIfBodyKeys : ['pair_id','email','password','oldPassword','passwordConfirm','token','verification']
     };
 
     var method = ($request.method || '').toUpperCase();
     if (CFG.onlyIfRequestMethod && CFG.onlyIfRequestMethod.length) {
         if (CFG.onlyIfRequestMethod.indexOf(method) === -1) { $done({}); return; }
-    } else if (method !== 'PATCH' && method !== 'POST' && method !== 'PUT') { $done({}); return; }
+    }
     if (CFG.urlExclude && new RegExp(CFG.urlExclude).test($request.url)) { $done({}); return; }
     if (CFG.onlyForUrls && CFG.onlyForUrls.length) {
         var urlOk = false;
@@ -59,7 +62,7 @@
         }
     } catch (e) {}
 
-    var FUTURE = CFG.futureTs, changes = [], logLines = [];
+    var FUTURE = CFG.futureTs, changes = [], injected = 0, logLines = [];
     function has(o,k){return Object.prototype.hasOwnProperty.call(o,k);}
     function shouldSkip(k){ if(CFG.onlyPaths&&CFG.onlyPaths.length&&CFG.onlyPaths.indexOf(k)===-1)return true; if(CFG.skipPaths&&CFG.skipPaths.indexOf(k)!==-1)return true; return false; }
     function pushChange(p,f,t){changes.push({path:p,from:f,to:t});}
@@ -84,8 +87,8 @@
         var m=op.mode||'set';
         if(m==='keep')return;
         if(m==='set'){if(has(op,'value'))setV(op.value);return;}
-        if(m==='future'){if(!exists)return;if(typeof oldV==='number'&&oldV>=FUTURE)return;setV(FUTURE);return;}
-        if(m==='now'){if(!exists)return;if(typeof oldV==='number'&&oldV>0)return;setV(Date.now());return;}
+        if(m==='future'){if(!exists){if(!CFG.createMissing)return;pushChange(k,undefined,FUTURE);t[k]=FUTURE;injected++;return;}if(typeof oldV==='number'&&oldV>=FUTURE)return;setV(FUTURE);return;}
+        if(m==='now'){if(!exists){if(!CFG.createMissing)return;pushChange(k,undefined,Date.now());t[k]=Date.now();injected++;return;}if(typeof oldV==='number'&&oldV>0)return;setV(Date.now());return;}
         if(m==='range'){if(!exists)return;var f=typeof op.from==='number'?op.from:1,to=typeof op.to==='number'?op.to:100;if(to<f)return;if(Array.isArray(oldV)&&oldV.length===(to-f+1)&&oldV[0]===f&&oldV[oldV.length-1]===to)return;var a=[];for(var i=f;i<=to;i++)a.push(i);setV(a);return;}
         if(m==='empty'){if(!exists)return;if(Array.isArray(oldV)&&oldV.length===0)return;setV([]);return;}
         if(m==='append'){if(!has(op,'value'))return;var ta=Array.isArray(op.value)?op.value:[op.value],cur=exists&&Array.isArray(oldV)?oldV.slice():[],added=false;for(var j=0;j<ta.length;j++)if(cur.indexOf(ta[j])===-1){cur.push(ta[j]);added=true;}if(!added&&exists)return;setV(cur);return;}
@@ -94,20 +97,20 @@
         if(m==='max'){if(!has(op,'value'))return;if(!exists)return;if(typeof oldV==='number'&&oldV<=op.value)return;setV(op.value);return;}
         if(m==='if-null'){if(!has(op,'value'))return;if(exists&&oldV!==null)return;setV(op.value);return;}
         if(m==='if-empty'){if(!has(op,'value'))return;var em=!exists||oldV===null||oldV===undefined||oldV===''||(Array.isArray(oldV)&&oldV.length===0)||(typeof oldV==='object'&&!Array.isArray(oldV)&&Object.keys(oldV).length===0);if(!em)return;setV(op.value);return;}
-        if(m==='if-absent'){if(!has(op,'value'))return;if(exists)return;pushChange(k,undefined,op.value);t[k]=op.value;return;}
+        if(m==='if-absent'){if(!has(op,'value'))return;if(exists)return;pushChange(k,undefined,op.value);t[k]=op.value;injected++;return;}
         if(m==='invert'){if(!exists||typeof oldV!=='boolean')return;setV(!oldV);return;}
         if(m==='clamp'){if(!exists||typeof oldV!=='number')return;var lo=typeof op.min==='number'?op.min:oldV,hi=typeof op.max==='number'?op.max:oldV;var cl=Math.min(Math.max(oldV,lo),hi);if(cl===oldV)return;setV(cl);return;}
         if(m==='relative'){setV(Date.now()+(typeof op.ms==='number'?op.ms:86400000));return;}
-        if(m==='persist-min'){if(!exists)return;var stored=0;try{stored=parseInt($persistentStore.read(CFG.persistKey)||'0',10)||0;}catch(e){}var tv=Math.max(stored,typeof op.value==='number'?op.value:0);if(typeof oldV==='number'&&oldV>=tv)return;setV(tv);return;}
+        if(m==='persist-min'){var stored=0;try{stored=parseInt($persistentStore.read(CFG.persistKey)||'0',10)||0;}catch(e){}var tv=Math.max(stored,typeof op.value==='number'?op.value:0);if(!exists){if(!CFG.createMissing)return;pushChange(k,undefined,tv);t[k]=tv;injected++;return;}if(typeof oldV==='number'&&oldV>=tv)return;setV(tv);return;}
     }
 
     var ops={};
-    if(CFG.unlockPremium){ops.plus={mode:'set',value:true};ops.plus_platform={mode:'set',value:'ios'};ops.plus_trial_until={mode:'future'};}
+    if(CFG.unlockPremium){ops.plus={mode:'set',value:true};ops.plus_platform={mode:'set',value:'ios'};ops.plus_trial_until={mode:'future'};ops.last_plus_grant_ms={mode:'now'};}
     if(CFG.unlockAds){ops.ad_rewards_today={mode:'max',value:0};ops.ad_views_today={mode:'max',value:0};ops.ad_rewards_date={mode:'set',value:''};ops.ad_views_date={mode:'set',value:''};}
     if(CFG.unlockDaily){ops.last_daily_bonus_ms={mode:'max',value:0};ops.last_daily_bonus_at={mode:'set',value:''};}
     if(CFG.unlockRewards){ops.last_memory_reward_ms={mode:'max',value:0};ops.last_memory_reward_at={mode:'set',value:''};ops.task_rewards_date={mode:'set',value:''};ops.task_rewards_ids={mode:'set',value:''};}
     if(CFG.unlockBoosts){ops.streak_shield_until={mode:'future'};ops.spa_until={mode:'future'};ops.sunrise_until={mode:'future'};ops.secrets_until={mode:'future'};}
-    if(CFG.unlockOwned){ops.owned_themes={mode:'range',from:CFG.ownedThemes[0],to:CFG.ownedThemes[1]};ops.owned_icons={mode:'range',from:CFG.ownedIcons[0],to:CFG.ownedIcons[1]};ops.owned_toys={mode:'range',from:CFG.ownedToys[0],to:CFG.ownedToys[1]};ops.owned_wear={mode:'range',from:CFG.ownedWear[0],to:CFG.ownedWear[1]};}
+    if(CFG.unlockOwned&&CFG.injectOwned){ops.owned_themes={mode:'range',from:CFG.ownedThemes[0],to:CFG.ownedThemes[1]};ops.owned_icons={mode:'range',from:CFG.ownedIcons[0],to:CFG.ownedIcons[1]};ops.owned_toys={mode:'range',from:CFG.ownedToys[0],to:CFG.ownedToys[1]};ops.owned_wear={mode:'range',from:CFG.ownedWear[0],to:CFG.ownedWear[1]};}
 
     for(var ak in ARG){if(!has(ARG,ak))continue;if(META.indexOf(ak)!==-1)continue;if(ak.indexOf('.')!==-1)continue;if(!has(ops,ak))ops[ak]=ARG[ak];}
     for(var fk in CFG.fields){if(!has(CFG.fields,fk))continue;ops[fk]=CFG.fields[fk];}
@@ -117,14 +120,30 @@
     }
 
     var OPKEYS=[];for(var ok2 in ops)if(has(ops,ok2))OPKEYS.push(ok2);
-    function patchRecord(t){
+
+    function bodyHasSensitiveKey(obj) {
+        for (var i = 0; i < CFG.noInjectIfBodyKeys.length; i++) {
+            if (has(obj, CFG.noInjectIfBodyKeys[i])) return true;
+        }
+        return false;
+    }
+
+    function patchRecord(t, allowInject) {
         if(!userIdMatches(t))return 0;
-        var before=changes.length;
-        for(var i=0;i<OPKEYS.length;i++){var k=OPKEYS[i];try{applyOp(t,k,ops[k]);}catch(e){if(CFG.debug)logLines.push('| op error '+k+': '+e);}}
+        var before=changes.length, injBefore=injected;
+        for(var i=0;i<OPKEYS.length;i++){
+            var k=OPKEYS[i];
+            if(!allowInject&&!has(t,k)&&CFG.injectOwned===false){
+                var opk=ops[k];
+                var isInjMode=opk&&typeof opk==='object'&&(opk.mode==='set'||opk.mode==='future'||opk.mode==='now'||opk.mode==='persist-min');
+                if(!isInjMode)continue;
+            }
+            try{applyOp(t,k,ops[k]);}catch(e){if(CFG.debug)logLines.push('| op error '+k+': '+e);}
+        }
         if(CFG.autoDetect){
             for(var kk in t){if(!has(t,kk))continue;if(shouldSkip(kk))continue;if(has(ops,kk))continue;var ad=autoDetectOp(kk);if(ad){try{applyOp(t,kk,ad);}catch(e){}}}
         }
-        return changes.length-before;
+        return (changes.length-before)+(injected-injBefore);
     }
 
     var raw=$request.body,text='';
@@ -132,7 +151,11 @@
     else if(raw&&typeof raw==='object'){
         try{var u8;if(raw instanceof Uint8Array)u8=raw;else if(raw instanceof ArrayBuffer)u8=new Uint8Array(raw);else if(raw.buffer instanceof ArrayBuffer)u8=new Uint8Array(raw.buffer,raw.byteOffset||0,raw.byteLength);if(u8){try{text=new TextDecoder('utf-8').decode(u8);}catch(e){var bin='';for(var bi=0;bi<u8.length;bi++)bin+=String.fromCharCode(u8[bi]&0xff);text=decodeURIComponent(escape(bin));}}}catch(e){}
     }
-    if(!text){$done({});return;}
+
+    if(!text){
+        if(CFG.injectEnabled&&CFG.debug){console.log('+--- Togetherly (request)\n| '+$request.method+' '+$request.url+'\n| empty body, skip\n+---');}
+        $done({});return;
+    }
     if(CFG.skipIfBodyContains){for(var sk=0;sk<CFG.skipIfBodyContains.length;sk++){try{if(text.indexOf(CFG.skipIfBodyContains[sk])!==-1){$done({});return;}}catch(e){}}}
     text=text.replace(/^\uFEFF/,'').replace(/^\s+/,'');
 
@@ -144,12 +167,13 @@
     if(!obj||typeof obj!=='object'){$done({});return;}
 
     var records=Array.isArray(obj)?obj:[obj];
-    var patchedTotal=0;
-    for(var ri=0;ri<records.length&&ri<CFG.maxRecords;ri++){patchedTotal+=patchRecord(records[ri]);}
+    var allowInject = CFG.injectEnabled && !Array.isArray(obj) && !bodyHasSensitiveKey(obj) && method === 'PATCH';
+    var totalChanged=0;
+    for(var ri=0;ri<records.length&&ri<CFG.maxRecords;ri++){totalChanged+=patchRecord(records[ri], allowInject);}
 
     if(CFG.debug){
         function dv(v){if(v===null)return'null';if(v===undefined)return'undefined';if(Array.isArray(v)){if(v.length===0)return'[]';if(v.length>10)return'['+v.length+': '+JSON.stringify(v.slice(0,3))+'…]';return JSON.stringify(v);}if(typeof v==='number'){if(v===FUTURE)return'∞';return String(v);}if(typeof v==='object'){try{var s=JSON.stringify(v);return s.length>100?s.substring(0,100)+'…':s;}catch(e){return'[obj]';}}var str=String(v);return str.length>100?str.substring(0,100)+'…':str;}
-        var lines=[];lines.push('+--- Togetherly (request)');lines.push('| '+$request.method+' '+$request.url);lines.push('| records='+records.length+'  changes='+changes.length+(CFG.dryRun?'  [dry-run]':''));
+        var lines=[];lines.push('+--- Togetherly (request)');lines.push('| '+$request.method+' '+$request.url);lines.push('| records='+records.length+'  changes='+changes.length+'  injected='+injected+(allowInject?'  [inject:on]':'  [inject:off]')+(CFG.dryRun?'  [dry-run]':''));
         if(CFG.changesMode!=='none'){if(changes.length===0)lines.push('| (no changes)');else{var ml=Math.min(changes.length,200);for(var ci=0;ci<ml;ci++){var ch=changes[ci];lines.push('|   '+ch.path+': '+dv(ch.from)+' → '+dv(ch.to));}if(changes.length>ml)lines.push('|   ... +'+(changes.length-ml)+' more');}}
         if(CFG.persistCoins){var ps='0';try{ps=$persistentStore.read(CFG.persistKey)||'0';}catch(e){}lines.push('| persist['+CFG.persistKey+'] = '+ps+'  ver='+CFG.persistVersion);}
         lines.push('+---');var ls=lines.join('\n');
